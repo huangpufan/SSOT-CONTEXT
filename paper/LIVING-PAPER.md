@@ -1,6 +1,6 @@
 # 活的上下文为什么难维护：SSOT-CONTEXT 的实证设计与取舍
 
-> **English Reader Guide:** This living technical essay is SSOT-CONTEXT's cross-batch narrative authority (current draft `v0.1`, updated `2026-11-28`). Rather than duplicating [DESIGN.md](../DESIGN.md) (architectural principles), [CHANGELOG.md](../CHANGELOG.md) (release history), [tests/benchmark/METHOD.md](../tests/benchmark/METHOD.md) (evaluation rules), or [the route review](../docs/2026-11-20-context-evolution-route.md) (next priorities), it explains the causal arc behind SSOT-CONTEXT—why v2 collapsed, how Format 4 and Format 5 separate human rules from routine reading, what 386 live consumer sessions and 120+ paired sandbox runs actually proved, and which intuitive optimizations were falsified and withdrawn. Every quantitative claim links directly to its tracked study report and frozen receipt.
+> **English Reader Guide:** This living technical essay is SSOT-CONTEXT's cross-batch narrative authority (current draft `v0.1`, updated `2026-11-29`). Rather than duplicating [DESIGN.md](../DESIGN.md) (architectural principles), [CHANGELOG.md](../CHANGELOG.md) (release history), [tests/benchmark/METHOD.md](../tests/benchmark/METHOD.md) (evaluation rules), or [the route review](../docs/2026-11-20-context-evolution-route.md) (next priorities), it explains the causal arc behind SSOT-CONTEXT—why v2 collapsed, how Format 4 and Format 5 separate human rules from routine reading, what 386 live consumer sessions and 120+ paired sandbox runs actually proved, and which intuitive optimizations were falsified and withdrawn. Every quantitative claim links directly to its tracked study report and frozen receipt.
 >
 > **维护与同步契约：** 本文随研究与实证持续原地演进，不设“定稿”，也不替代既有 owner 文档。凡拟检验或改写本文主张的新研究与基准，立题时先在既有研究方案或 PR 说明中写清四项主张卡（具体场景钩子、核心主张与反证条件、一手同行坐标、本文落点）；证据冻结后若强化、收窄或推翻既有判断，就地修订受影响段落并保留旧主张前提与反证链接；提交前须通过三道核验门（数字/引文回溯、证据层级与诚实边界、冷读者可读性）。外部贡献者按此契约即可维护，不依赖任何个人私有工具。
 
@@ -129,7 +129,7 @@
 
 另外两处同样值钱的反证，落在**“拆短热读参考文档一定省钱”**和**“删掉回执条款越短越好”**这两条直觉上。在 `5.15` 之后我们跑了两轮热读拆分对照（[热读拆分研究](../docs/2026-11-24-hotpath-split-study.md)）：第一轮拆出高频交叉引用节，直接让受保护任务固定多出 `+1` 轮 API 往返（`+14.5k/+18.2k`）；第二轮做外科手术式精拆，虽零跳读，但 3 KB 文本省下的 `3k–6.6k` 被单次往返 `±17k–34k` 的自然波动完全淹没（12 组合计 `+0.36%`）。而在 `5.24` 的第一轮诊断里，为了清掉冷归档里泄露的 40 份验收回执，我们试了一句只有 `+8` 词的极简条款 `v1`，它确实把 40 份回执全清零了，却顺手把多 KB 回归用例（`R6`）里正在生效的 Nadia 临时值班改成过去式扔进冷历史、又把格式 5 资助用例（`R4`）里还没表决的主席提案埋进冷档，精准印证了外部论文〔5〕与〔6〕预警的时态扁平化与未决降格。撤回 `v1`、补足 20 词站位守卫形成 `v2` 后，才在次轮确认中兼得清零回执与守住活跃边界（[5.24 报告](../docs/2026-11-27-external-research-batches2-4-v5.24.md#一batch-21单文档快路径回执清理与活跃临时信息保护采纳为协议-524)）。
 
-表 3 把本仓库截至 `5.24` 已经证伪、撤回或依门禁暂缓的主要方向集中留档，避免后来者把死胡同再发明一遍。
+表 3 把本仓库截至 `5.25` 已经证伪、撤回或依门禁暂缓的主要方向集中留档，避免后来者把死胡同再发明一遍。
 
 表 3　已证伪、撤回或按重开条件暂缓的主要候选方向汇总
 
@@ -146,6 +146,7 @@
 | `5.24` 首轮极简清理条款 `v1` | `+8` 词直接删回执最省预算 | 虽清零 40 份泄露回执，却把生效临时值班（回归用例 `R6`）和未决提案（资助用例 `R4`）误压入冷历史 | **撤回，精炼为 `v2` 合入 `5.24`**（[5.24 报告](../docs/2026-11-27-external-research-batches2-4-v5.24.md)） |
 | `ssot-backlinks.py --include-mentions` 与宿主 `SessionStart` Hook | 补齐未链接路径提及、每轮自动提醒 | 前者未触发“两次真实漏查 owner”重开条件；后者模拟试点（每臂每题单次运行）每轮固定注 `175 B`，使链接编辑题加权成本升 `+3.17%`（错字题单次观察由 `10,440.6` 降至 `8,601.0`，`-17.62%`） | **按重开条件暂缓**（[5.24 报告](../docs/2026-11-27-external-research-batches2-4-v5.24.md)） |
 | `ssot-closeout/SKILL.md` 日期列表项与格式 5 转述措辞扩写 | 给 `SKILL.md` 补齐日期列表与格式 5 整理提示 | 20 会话配对（`C1`–`C7`）证实 `5.24` 自身已在 `C1`/`C3`/`C7` `3/3` 归并日期列表流水并在 `C6` 正确转述，真正决定 `C2` 检出的是检查器补盲；扩写措辞反在中文格式 4 `C7` 诱发文末内联冷尾退化（输入 `+20.7%`） | **撤回协议改动，保留 `5.24` 并仅合入零上下文检查器修复**（[2026-11-28 消费审计报告](../docs/2026-11-28-consumer-audit-and-checker-refinements.md)、[回执](../tests/benchmark/results/2026-11-28-consumer-audit-and-checker-v5.24.json)） |
+| “每次运行记录新经验”参考措辞扩写（`memory-model.md §2` + `context-spaces.md` `+107` 词） | 补齐格式 5 批尾与非改代码排查的运行经验沉淀 | 双宿主 52 会话实证（`codex` Terra + `dsh` Flash：16 次预筛 + 36 次配对）显示 `5.25` 基线已通过纯命令踩坑、废弃失败尝试、未见格式 5 固件坑与 10/10 洁净/防投毒对照；扩写候选双宿主合并通过率零净增（写手 `10/12`、冷读者语义 `4/6`），在 `codex` 未见 `P2` 退化漏写，且使三组洁净/安全对照 `eff01` 成本上升 `+29.33%`（`83,660.8 → 108,196.6`，印证〔2〕〔3〕〔14〕） | **撤回协议扩写，拒绝按次强制收尾与独立经验流水账，保留 `5.25`**（[每次运行记录新经验研究](../docs/2026-11-29-per-run-experience-capture-study.md)、[回执](../tests/benchmark/results/2026-11-29-per-run-experience-capture-v5.25.json)） |
 
 ## 7. 诚实边界与还没答完的问题
 
