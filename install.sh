@@ -204,6 +204,7 @@ t() {
       UPGRADE_V3_NOTE) echo "这里原来装的是 SSOT-CONTEXT 2.x，现在换成 3.x：使用 v2 SSOT 的仓库在迁移前对 Agent 只读，调用 ssot-lint.sh 的脚本会失效。迁移方法见 https://github.com/huangpufan/SSOT-CONTEXT/blob/main/INSTALL.md#upgrading-from-2x-or-3x-to-40 ；想留在 v2，请带 --ref v2-final 重新运行。" ;;
       UPGRADE_V4_NOTE) echo "SSOT-CONTEXT 2.x / 3.x 现在替换为当前 bundle：旧 v2 / v3 SSOT 在经用户同意迁移前对 Agent 只读。安装技能不迁移项目文档；保留知识、规则状态与原有路径，迁移到开发 format 4 前将全部写入端升级为支持它的版本（4.0+）。已有开发 format 4 不需要转换为 5。迁移说明：https://github.com/huangpufan/SSOT-CONTEXT/blob/main/INSTALL.md#upgrading-from-2x-or-3x-to-40 。" ;;
       PROJECT_NOTE) echo "项目级安装仅在 Agent 在该项目根启动时生效。" ;;
+      NESTED_PROJECT_WARN) echo "当前在 Git 仓库子目录执行 --scope project 安装：从仓库根目录启动的会话不会发现该子目录的项目级技能。建议在 Git 根目录安装，或改用 --scope global。" ;;
       ALSO_GLOBAL_HINT) echo "如需同时全局安装，重新跑命令并追加 --scope global。" ;;
       WIRE_HEADER) echo "下一步：让 Agent 将这段触发指令合并到本仓库的指令文件" ;;
       WIRE_TARGET_HINT) echo "目标文件：AGENTS.md / CLAUDE.md / .cursor/rules/ssot.mdc / .cursorrules / GEMINI.md / 等（按你用的 Agent 选）" ;;
@@ -246,6 +247,7 @@ t() {
       UPGRADE_V3_NOTE) echo "SSOT-CONTEXT 2.x was installed here and is now replaced by 3.x: repositories with a v2 SSOT are read-only for agents until migrated, and scripts that call ssot-lint.sh stop working. Migration: https://github.com/huangpufan/SSOT-CONTEXT/blob/main/INSTALL.md#upgrading-from-2x-or-3x-to-40 . To stay on v2, re-run with --ref v2-final." ;;
       UPGRADE_V4_NOTE) echo "SSOT-CONTEXT 2.x / 3.x is now replaced by the current bundle: repositories with a v2 or v3 SSOT are read-only for agents until migrated with user agreement. Installing skills does not migrate documents; preserve knowledge, rule statuses and owner paths. Before migration to development format 4, upgrade writers to a supporting bundle (4.0+). Existing development format 4 needs no conversion to 5. Migration: https://github.com/huangpufan/SSOT-CONTEXT/blob/main/INSTALL.md#upgrading-from-2x-or-3x-to-40 ." ;;
       PROJECT_NOTE) echo "Project installs apply only when the Agent starts in this project root." ;;
+      NESTED_PROJECT_WARN) echo "Installing --scope project in a Git subdirectory: sessions launched from the repository root will miss these project skills. Prefer installing at the Git root or with --scope global." ;;
       ALSO_GLOBAL_HINT) echo "To also install globally, re-run with --scope global appended." ;;
       WIRE_HEADER) echo "Next: ask your Agent to merge this trigger block into this repo's instructions" ;;
       WIRE_TARGET_HINT) echo "Target file: AGENTS.md / CLAUDE.md / .cursor/rules/ssot.mdc / .cursorrules / GEMINI.md / etc. (whichever your agent uses)" ;;
@@ -2508,6 +2510,20 @@ run_install() {
     echo -e "  ${DIM}  $(t ALSO_GLOBAL_HINT)${NC}"
   fi
   echo -e "  ${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+  if [[ "$scope" == "project" ]] && command -v git >/dev/null 2>&1; then
+    local git_top="" top_phys="" pwd_phys=""
+    git_top="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE \
+      -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+      git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || true)"
+    if [[ -n "$git_top" ]]; then
+      pwd_phys="$(pwd -P)"
+      top_phys="$(cd "$git_top" 2>/dev/null && pwd -P || true)"
+      if [[ -n "$top_phys" && "$top_phys" != "$pwd_phys" ]]; then
+        echo ""
+        warn "$(t NESTED_PROJECT_WARN) (git root: ${top_phys})"
+      fi
+    fi
+  fi
   print_wire_block "$lang"
   echo ""
 }

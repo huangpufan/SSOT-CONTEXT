@@ -1633,5 +1633,30 @@ else
   fail "scenario44: --check-block was polluted by ambient GIT_DIR/GIT_WORK_TREE (rc=$S44_RC, out=$S44_OUT)"
 fi
 
+# Scenario 45: --scope project inside a Git subdirectory emits a non-blocking monorepo discovery warning,
+# while installing at the Git root stays quiet.
+SCENARIO45="$WORK_ROOT/scenario45"
+mkdir -p "$SCENARIO45/mono/packages/app" "$SCENARIO45/userhome"
+git -C "$SCENARIO45/mono" init -q
+S45_SUB_OUT="$(HOME="$SCENARIO45/userhome" SOURCE_DIR="$PROJECT_ROOT" \
+  bash -c "cd '$SCENARIO45/mono/packages/app' && bash '$INSTALLER' --quickstart --agent codex --scope project --lang en" 2>&1)"
+S45_SUB_RC=$?
+if [[ $S45_SUB_RC -eq 0 ]] &&
+   [[ -f "$SCENARIO45/mono/packages/app/.agents/skills/ssot-preflight/SKILL.md" ]] &&
+   grep -q 'Git subdirectory' <<< "$S45_SUB_OUT" &&
+   grep -q -- '--scope global' <<< "$S45_SUB_OUT"; then
+  pass "scenario45: --scope project inside a Git subdirectory emits non-blocking monorepo discovery warning"
+else
+  fail "scenario45: expected monorepo subdirectory warning (rc=$S45_SUB_RC, out=$S45_SUB_OUT)"
+fi
+S45_ROOT_OUT="$(HOME="$SCENARIO45/userhome" SOURCE_DIR="$PROJECT_ROOT" \
+  bash -c "cd '$SCENARIO45/mono' && bash '$INSTALLER' --quickstart --agent codex --scope project --lang en" 2>&1)"
+S45_ROOT_RC=$?
+if [[ $S45_ROOT_RC -eq 0 ]] && ! grep -q 'Git subdirectory' <<< "$S45_ROOT_OUT"; then
+  pass "scenario45: --scope project at Git repository root does not emit subdirectory warning"
+else
+  fail "scenario45: unexpected subdirectory warning at Git root (rc=$S45_ROOT_RC, out=$S45_ROOT_OUT)"
+fi
+
 echo "=== RESULT: pass=$PASS fail=$FAIL ==="
 [[ $FAIL -eq 0 ]] && exit 0 || exit 1

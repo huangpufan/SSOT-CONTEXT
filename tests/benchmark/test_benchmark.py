@@ -403,6 +403,7 @@ class BenchmarkTest(unittest.TestCase):
             'tests/benchmark/bootstrap.py': (False, lambda out: ['--case', 'shift', '--bundle', str(repo_root), '--output', str(out), '--run-models']),
             'tests/benchmark/catchup.py': (False, lambda out: ['--case', 'linked', '--bundle', str(repo_root), '--output', str(out), '--run-models']),
             'tests/benchmark/handoff.py': (True, lambda out: ['--output', str(out), '--run-models']),
+            'tests/benchmark/paired_runner.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/run.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/six_shifts.py': (False, lambda out: ['--plain', '--output', str(out), '--run-models']),
             'tests/benchmark/space_setup.py': (False, lambda out: ['--case', 'review', '--bundle', str(repo_root), '--output', str(out), '--run-models']),
