@@ -1,6 +1,6 @@
 # 活的上下文为什么难维护：SSOT-CONTEXT 的实证设计与取舍
 
-> **English Reader Guide:** This living technical essay is SSOT-CONTEXT's cross-batch narrative authority (current draft `v0.1`, updated `2026-11-29`). Rather than duplicating [DESIGN.md](../DESIGN.md) (architectural principles), [CHANGELOG.md](../CHANGELOG.md) (release history), [tests/benchmark/METHOD.md](../tests/benchmark/METHOD.md) (evaluation rules), or [the route review](../docs/2026-11-20-context-evolution-route.md) (next priorities), it explains the causal arc behind SSOT-CONTEXT—why v2 collapsed, how Format 4 and Format 5 separate human rules from routine reading, what 386 live consumer sessions and 120+ paired sandbox runs actually proved, and which intuitive optimizations were falsified and withdrawn. Every quantitative claim links directly to its tracked study report and frozen receipt.
+> **English Reader Guide:** This living technical essay is SSOT-CONTEXT's cross-batch narrative authority (current draft `v0.1`, updated `2026-11-29`). Rather than duplicating [DESIGN.md](../DESIGN.md) (architectural principles), [CHANGELOG.md](../CHANGELOG.md) (release history), [tests/benchmark/METHOD.md](../tests/benchmark/METHOD.md) (evaluation rules), or [the route review](../docs/2026-11-20-context-evolution-route.md) (next priorities), it explains the causal arc behind SSOT-CONTEXT—why v2 collapsed, how Format 4 and Format 5 separate human rules from routine reading, what 386 live consumer sessions and 200+ paired sandbox runs actually proved, and which intuitive optimizations were falsified and withdrawn. Every quantitative claim links directly to its tracked study report and frozen receipt.
 >
 > **维护与同步契约：** 本文随研究与实证持续原地演进，不设“定稿”，也不替代既有 owner 文档。凡拟检验或改写本文主张的新研究与基准，立题时先在既有研究方案或 PR 说明中写清四项主张卡（具体场景钩子、核心主张与反证条件、一手同行坐标、本文落点）；证据冻结后若强化、收窄或推翻既有判断，就地修订受影响段落并保留旧主张前提与反证链接；提交前须通过三道核验门（数字/引文回溯、证据层级与诚实边界、冷读者可读性）。外部贡献者按此契约即可维护，不依赖任何个人私有工具。
 
@@ -25,13 +25,13 @@
 
 同一天补做的两个反例与一组展馆交接试验，很快给出了第一半答案。把 Mira 的话从“我已决定”换成“我还在考虑”，或者在入口加一句“还需财务共同批准”，单文档捷径两次都稳稳停住、保持原手册 180 分纹丝不动，并准确指出缺少谁的同意（[单条规则对照](../docs/2026-11-20-ordered-lookup-cost.md#改一条规则再交给新人)）；而在更贴近现实的展馆版式换班试验里，普通文档组的维护者虽然避开了未授权原件，但冷读者**已经找不回旧版式是谁选的、当初为什么这么选**（[真实试点记录](../docs/2026-11-20-scoped-maintenance-pilot.md#一份修改为什么需要分两种处理)）。新来的 Agent 并不缺阅读代码的能力，它真正缺的是三件代码本身不写的事实：哪些规矩是人确认过、不能悄悄改掉的；哪些只是临时窗口、待定提案或传闻；以及推翻一条旧规矩时，哪部分老理由还必须留给后来人。
 
-接下来的章节顺着这条主线展开：第 2 节先看近期外部论文与开源工程在上下文文件、记忆压缩、多跳交接与前缀缓存上已经踩过哪些坑；第 3 节复盘 SSOT-CONTEXT 自己在 `v2` 里交过的沉重学费，以及 `v3` 到 `v5` 如何围绕“一条事实一个 owner”重构出开发格式 4、通用空间格式 5 与免第二存储的冷热分层；第 4 节说明我们如何用普通文档对照、零模型前置校准和读写回本公式防止自嗨；第 5 节摊开 386 条真实消费会话的现场冲击，以及 `5.14` 到 `5.24` 经冻结配对站住脚的收益；第 6 节把那些直觉上最诱人、却在实测里被打脸撤回的候选方案原样摆上桌面；第 7 节诚实交代目前还没证完的边界与下一步判别条件。
+接下来的章节顺着这条主线展开：第 2 节先看近期外部论文与开源工程在上下文文件、记忆压缩、多跳交接与前缀缓存上已经踩过哪些坑；第 3 节复盘 SSOT-CONTEXT 自己在 `v2` 里交过的沉重学费，以及 `v3` 到 `v5` 如何围绕“一条事实一个 owner”重构出开发格式 4、通用空间格式 5 与免第二存储的冷热分层；第 4 节说明我们如何用普通文档对照、零模型前置校准和读写回本公式防止自嗨；第 5 节摊开 386 条真实消费会话的现场冲击，以及 `5.14` 到 `5.26` 经冻结配对站住脚的收益；第 6 节把那些直觉上最诱人、却在实测里被打脸撤回的候选方案原样摆上桌面；第 7 节诚实交代目前还没证完的边界与下一步判别条件。
 
 ## 2. 同行已经撞上的四堵墙：外部研究坐标
 
 2026 年 11 月 27 日，我们在五个交叉轨道上系统核查了 2025 至 2026 年 11 月下旬的 90 余篇公开论文与 17 个高活跃开源仓库（完整吸收路线图见[外部调研报告](../docs/2026-11-27-external-research-absorption-roadmap.md)）。把那些实证放回长期上下文维护的日常场景，四类已经被同行反复量出来的失效模式非常醒目——它们恰好解释了为什么“往 Markdown 里越写越多”或“加一个向量摘要库”都不是银弹。
 
-第一堵墙是**指令面膨胀与过度程序化反而伤人**。关于仓库级上下文文件的实证评估〔1〕与技能致错研究〔2〕都指向同一个反直觉现象：并不是把越多流程、守则和检查表塞进 `AGENTS.md` 或技能目录，编码 Agent 就越稳；无关或过细的程序化约束既抬高每轮开销，也会诱发死板执行或漏掉任务主目标。随后针对 SkillsBench 的源码级复核与噪声重分析〔3〕进一步提醒，小样本单元里单次波动和评分器耦合极易制造虚假的“技能退化”或“门控增益”假象。而在真实代码库中，`CLAUDE.md` 之所以不断膨胀却没人敢删，Catastrophic Remembering〔4〕点破了根源：**追加一条规则几乎零成本，可一旦当初立规矩的理由丢了，后来人就不敢删旧条文，只能越堆越厚**。
+第一堵墙是**指令面膨胀、过度程序化与隐藏技能漂移反而伤人**。关于仓库级上下文文件的实证评估〔1〕与技能致错研究〔2〕都指向同一个反直觉现象：并不是把越多流程、守则和检查表塞进 `AGENTS.md` 或技能目录，编码 Agent 就越稳；无关或过细的程序化约束既抬高每轮开销，也会诱发死板执行或漏掉任务主目标。随后针对 SkillsBench 的源码级复核与噪声重分析〔3〕进一步提醒，小样本单元里单次波动和评分器耦合极易制造虚假的“技能退化”或“门控增益”假象。而在真实代码库中，`CLAUDE.md` 之所以不断膨胀却没人敢删，Catastrophic Remembering〔4〕点破了根源：**追加一条规则几乎零成本，可一旦当初立规矩的理由丢了，后来人就不敢删旧条文，只能越堆越厚**。近期针对上下文漂移的 470 项编码沙箱实测〔20〕进一步指出：纯冗余历史在现代模型上很少直接违约，但一旦仓库里陈旧的任务级 skill 文件与更新后的根目录规则脱节，模型往往内部察觉冲突却静默吞掉、甚至直接听从旧 skill（而在无 SSOT 条件下我们也在 `gpt-6.1-terra` 复现了静默吞冲突，不过在 `deepseek-v4.1-flash` 与 `gpt-6.1-sol` 上该偏置并不呈跨模型普遍规律）。
 
 第二堵墙是**压缩整理悄悄篡改了事实的时态与可信度**。当系统为了省上下文把旧记录摘要成简短笔记，两类隐蔽失真会立刻冒头：LAPSE〔5〕指出，记忆巩固容易把“某人本周暂代值班”这类进行体临时事实压扁成“某人负责该项工作”的恒定一般现在时；Manufactured Confidence〔6〕则证明，把聊天里的传闻、推测或未决提案改写成“存储事实”后，下游步骤会把它当成确凿结论去执行。与此同时，STALE〔7〕检验了模型能否识别过期记忆并在合法反转时放弃旧前提，TOKI〔8〕从双时态代数角度把“事实生效时间”“记录写入时间”与“矛盾裁决权”拆开。这几项工作直接帮我们精准标定了 `5.24` 要测什么边界，也让我们明确拒绝给所有仓库强加复杂的时间戳或置信度 Schema。
 
@@ -96,11 +96,11 @@
 - **子 Agent 占去半壁输入，而旧兼容壳调用为零：** 211 条 Codex 子 Agent 线程消耗了样本总输入的 **52.6%**（`9,012,456,581` token；注意这是整条子线程的总输入，不能等同于纯预检费），其中 `192/211`（`91.0%`）从头重跑 `ssot-preflight`，而 83 条改代码子线程里仅 `10` 条（`12.0%`）实际写 SSOT。与此同时，旧兼容壳 `ssot-audit`、`ssot-skill` 与 `context-source.py` 在全部 386 条消费会话中的真实调用均为 **0/386**，直接促成 `5.18` 将新装默认瘦身为 4 个核心生命周期技能（Codex 常驻提示每轮再降 `239 B`）。
 - **核心承诺确有真实拦截，但纯提示词守不住 100% 收尾：** 校准后，全部 **58/58（100%）** 人类改代码会话均在动代码前读取了预检或入口，且 **`ssot-check.py` 在真实生产中 20 次（Codex 13 次、Claude Code 7 次）拦住了未经授权的已确认不变量篡改**；但同一批日志里也有 `2/13` 重度改代码的 Claude Code 会话加载了预检却完全跳过收尾和检查器，另有 `384` 次断链错误多由指向易删临时验证文件引起。这促使我们在 `skills/` 之外落地了零 token、宿主无关的 Git 提交前守卫 [`tools/ssot-precommit.sh`](../tools/ssot-precommit.sh)（非 SSOT 提交 `4.4 ms` 跳过，5,000 文件定向快照中位耗时由 `601.8 ms` 压至 `137.6 ms`，见 [`5.20` 变更记录](../CHANGELOG.md#520---2026-11-25)）。
 
-### 5.2 `5.14` 到 `5.25`：经冻结配对站住脚的演进收益
+### 5.2 `5.14` 到 `5.26`：经冻结配对站住脚的演进收益
 
-现场审计指出了真正的大头之后，`5.14` 到 `5.25` 的每一轮演进都严格走“预声明门禁 + 反向平衡冻结配对 + 安全反例”路线。表 2 按版本号汇总已经站住脚、且能在仓库内逐项回溯冻结回执的关键结果（除显式注明者外，模型配对试验均在 Linux `bwrap` 隔离沙箱 + 官方项目安装接线 + `gpt-6.1-terra medium` 下完成，证据层级均为 `live-model-paired-sandbox`，未测真实美元账单与人工审稿分钟数）。
+现场审计指出了真正的大头之后，`5.14` 到 `5.26` 的每一轮演进都严格走“预声明门禁 + 反向平衡冻结配对 + 安全反例”路线。表 2 按版本号汇总已经站住脚、且能在仓库内逐项回溯冻结回执的关键结果（除显式注明者外，模型配对试验均在 Linux `bwrap` 隔离沙箱 + 官方项目安装接线 + `gpt-6.1-terra medium` 下完成，证据层级均为 `live-model-paired-sandbox`，未测真实美元账单与人工审稿分钟数）。
 
-表 2　`5.14`–`5.25` 经冻结配对验证并采纳的核心演进汇总（所有链接直达跟踪报告与脱敏回执）
+表 2　`5.14`–`5.26` 经冻结配对验证并采纳的核心演进汇总（所有链接直达跟踪报告与脱敏回执）
 
 | 版本与关键机制 | 试验规模与证据层级 | 实测核心变化（候选臂与基线对比） | 已知局限与原文出处 |
 |---|---|---|---|
@@ -116,6 +116,7 @@
 | `5.23` 机械膨胀自动发现、写时整理与双语模板分层 | 两轮 22 组配对（76 会话；次轮确认 11 组 38 会话） | 常规读者总输入 **`-15.78%`** / 工具字节 **`-50.20%`** / 往返 **`-11.76%`**；冷回溯总输入 **`-12.47%`** / 工具字节 **`-66.00%`**；全组未缓存 **`-11.73%`**，两项典型温层用例活跃正文缩 **`-93.2%`** | 一次性写时整理使写手总输入 `+10.11%`（全 19 对 `+3.03%`）；按实证校准按需读预算，常驻目录/块 `+0 B`（[5.23 报告](../docs/2026-11-26-auto-compaction-layering-v5.23.md)、[回执](../tests/benchmark/results/2026-11-26-auto-compaction-layering-v5.23.json)） |
 | `5.24` 单文档快路径去回执 + 现行临时窗口与未决提案站位守卫 + `ssot-backlinks.py` | 两轮确认（次轮 4 组 14 会话读写全链 + 10/10 工具单测） | 写手通过率 **`3/4 → 4/4`**（未见新域用例 `C3` 清零基线泄露的 **16 份** CI 回执拷贝），冷读者 `0.1×` 缓存加权成本（`eff01`）降 **`-6.39%`**、未缓存降 **`-12.78%`**，回本读数仅 **`0–1` 次**；首轮 `v1` 退化 100% 修复 | 仅 `+20` 词、常驻 `+0 B`；生产实际读者复用率未测（[5.24 与 Batches 2–4 报告](../docs/2026-11-27-external-research-batches2-4-v5.24.md)、[回执](../tests/benchmark/results/2026-11-27-external-research-batches2-4-v5.24.json)） |
 | `5.25` 收尾快路径文件内结构化与退出界定（`-4` 词）+ `dsh`/`codex` 双宿主配对 | 双宿主 8 对 20 会话（`dsh` Flash + `codex` Terra，另含 5 会话 DSH 初探） | `dsh` Flash 快路径（`m1`+`m4`）输入 **`-65.64%`** / `eff01` **`-52.83%`**（全 5 阶段 `-30.17%` / `-27.57%`）；`codex` Terra 快路径输入 `-11.40%` / 未缓存 **`-47.42%`** / `eff01` **`-31.17%`**（全 5 阶段 `-12.70%` / `-18.40%`）；两道反例 `m2`/`m5` 双宿主 `100%` 守住 | 净减 `-4` 词、零额外跳转、常驻 `+0 B`；`dsh` 反例 `m5` 含缓存原始输入 `+40.0%`（`eff01 +3.13%`）与 `m1` 读者原始输入 `+20.9%`（`eff01 -0.50%`）已如实披露（[5.25 跨模型报告](../docs/2026-11-28-dsh-cross-model-and-closeout-fastpath-v5.25.md)、[回执](../tests/benchmark/results/2026-11-28-dsh-cross-model-and-v5.25.json)） |
+| `5.26` 仓库本地项目 skill 隐藏目录对账与一致性审查（入口 `+34` 词、热路径 `+65` 词、条件/冷分支 `+11` 词、常驻 `+0 B`） | 三模型 95 次隔离运行（`dsh` Flash + `codex` Terra + `codex` `6.1-sol`；含三轮 AB/BA 配对 63 次与两道未见域确认 `C1`/`C2`） | 根治去提示规则变更漏查隐藏 `.*/skills/` 项目技能（`U1` 基线 `2/3` 漏查、`U3` `3/3` 全漏）：`terra` R2 达 **`5/5`**（聚合输入 **`-9.60%`**，`C2` 未见 Doctor `FAIL → PASS`）；宿主无关 `v3` 使 `dsh` Flash `U1`+`C1` **`0/2 → 2/2`**，`6.1-sol` `C1`+`C2`+`S4` 达 **`3/3`**（工具 **`-43.5%`**、`eff01 -20.8%`）；外部托管 `ssot-*` 与无关技能 `100%` 零误改 | 零常驻增量与零预算扩容；为守住洁净快路径 `S4` 零多余扫描，收窄第 14 行后 `6.1-sol` R2 `U3` 单次未外跳、Flash 多文件 Doctor 超时与 Gemini 未实测边界已如实披露（[5.26 漂移实证报告](../docs/2026-11-29-context-drift-local-skills-v5.26.md)、[回执](../tests/benchmark/results/2026-11-29-context-drift-local-skills-v5.26.json)） |
 
 把表 2 串起来看，真正的规律非常清楚：早期的高杠杆来自**消除不必要的串行往返和入口截断**（`5.14`、`5.16`、`5.17`、`5.20`），而后期的复利来自**阻止温层文档越写越胖并让冷历史退出常规视野**（`5.22`、`5.23`、`5.24`）。同时这两轮写时整理的账也要分清：`5.24` 在 `0.1×` 缓存与 `1.0×` 无缓存权重下的实测回本读数为 **`0–1` 次**；而 `5.23` 确认轮里，写入阶段新增 `139,915` 原始输入、样本内读者共省 `80,855`（整组原始总输入仍净增 `59,060` / `+3.03%`，但全组未缓存输入已净降 `-11.73%`、工具字节降 `-12.64%`），且两版都未把任何常驻目录或指令块撑大哪怕 1 个字节。
 
@@ -129,7 +130,7 @@
 
 另外两处同样值钱的反证，落在**“拆短热读参考文档一定省钱”**和**“删掉回执条款越短越好”**这两条直觉上。在 `5.15` 之后我们跑了两轮热读拆分对照（[热读拆分研究](../docs/2026-11-24-hotpath-split-study.md)）：第一轮拆出高频交叉引用节，直接让受保护任务固定多出 `+1` 轮 API 往返（`+14.5k/+18.2k`）；第二轮做外科手术式精拆，虽零跳读，但 3 KB 文本省下的 `3k–6.6k` 被单次往返 `±17k–34k` 的自然波动完全淹没（12 组合计 `+0.36%`）。而在 `5.24` 的第一轮诊断里，为了清掉冷归档里泄露的 40 份验收回执，我们试了一句只有 `+8` 词的极简条款 `v1`，它确实把 40 份回执全清零了，却顺手把多 KB 回归用例（`R6`）里正在生效的 Nadia 临时值班改成过去式扔进冷历史、又把格式 5 资助用例（`R4`）里还没表决的主席提案埋进冷档，精准印证了外部论文〔5〕与〔6〕预警的时态扁平化与未决降格。撤回 `v1`、补足 20 词站位守卫形成 `v2` 后，才在次轮确认中兼得清零回执与守住活跃边界（[5.24 报告](../docs/2026-11-27-external-research-batches2-4-v5.24.md#一batch-21单文档快路径回执清理与活跃临时信息保护采纳为协议-524)）。
 
-表 3 把本仓库截至 `5.25` 已经证伪、撤回或依门禁暂缓的主要方向集中留档，避免后来者把死胡同再发明一遍。
+表 3 把本仓库截至 `5.26` 已经证伪、撤回或依门禁暂缓的主要方向集中留档，避免后来者把死胡同再发明一遍。
 
 表 3　已证伪、撤回或按重开条件暂缓的主要候选方向汇总
 
@@ -147,13 +148,14 @@
 | `ssot-backlinks.py --include-mentions` 与宿主 `SessionStart` Hook | 补齐未链接路径提及、每轮自动提醒 | 前者未触发“两次真实漏查 owner”重开条件；后者模拟试点（每臂每题单次运行）每轮固定注 `175 B`，使链接编辑题加权成本升 `+3.17%`（错字题单次观察由 `10,440.6` 降至 `8,601.0`，`-17.62%`） | **按重开条件暂缓**（[5.24 报告](../docs/2026-11-27-external-research-batches2-4-v5.24.md)） |
 | `ssot-closeout/SKILL.md` 日期列表项与格式 5 转述措辞扩写 | 给 `SKILL.md` 补齐日期列表与格式 5 整理提示 | 20 会话配对（`C1`–`C7`）证实 `5.24` 自身已在 `C1`/`C3`/`C7` `3/3` 归并日期列表流水并在 `C6` 正确转述，真正决定 `C2` 检出的是检查器补盲；扩写措辞反在中文格式 4 `C7` 诱发文末内联冷尾退化（输入 `+20.7%`） | **撤回协议改动，保留 `5.24` 并仅合入零上下文检查器修复**（[2026-11-28 消费审计报告](../docs/2026-11-28-consumer-audit-and-checker-refinements.md)、[回执](../tests/benchmark/results/2026-11-28-consumer-audit-and-checker-v5.24.json)） |
 | “每次运行记录新经验”参考措辞扩写（`memory-model.md §2` + `context-spaces.md` `+107` 词） | 补齐格式 5 批尾与非改代码排查的运行经验沉淀 | 双宿主 52 会话实证（`codex` Terra + `dsh` Flash：16 次预筛 + 36 次配对）显示 `5.25` 基线已通过纯命令踩坑、废弃失败尝试、未见格式 5 固件坑与 10/10 洁净/防投毒对照；扩写候选双宿主合并通过率零净增（写手 `10/12`、冷读者语义 `4/6`），在 `codex` 未见 `P2` 退化漏写，且使三组洁净/安全对照 `eff01` 成本上升 `+29.33%`（`83,660.8 → 108,196.6`，印证〔2〕〔3〕〔14〕） | **撤回协议扩写，拒绝按次强制收尾与独立经验流水账，保留 `5.25`**（[每次运行记录新经验研究](../docs/2026-11-29-per-run-experience-capture-study.md)、[回执](../tests/benchmark/results/2026-11-29-per-run-experience-capture-v5.25.json)） |
+| 默认预加载 MCP 漂移传感器（`report_inconsistency` / `duplicate`）与 `5.26` 首轮快路径第 16 行扫描措辞 | 靠被动 MCP 日志抓取静默漂移、或在快路径核权句统一查本地 skill | 原文〔20〕自身证实启用记录工具后对话提醒跌至 `0%`（危及 `confirmed` 停步保护）且大模型须预加载工具 Schema 造成 100% 轮次常驻税、并重造 `v2` 离线队列；本仓 14 次探针显示 `5.25` 已 `12/12` 覆盖核心漂移且 `3/3` 拦住双同级 skill 冲突；`5.26` 首轮 v1 第 16 行括号句诱发洁净对照 `S4` 多扫 `.agents/skills`（Terra/Sol `eff01 +63%/+97%`） | **拒绝默认 MCP 传感器与 `duplicate` 类；撤回 v1 第 16 行并精炼为宿主无关 v3 合入 `5.26`**（[5.26 漂移实证报告](../docs/2026-11-29-context-drift-local-skills-v5.26.md)、[回执](../tests/benchmark/results/2026-11-29-context-drift-local-skills-v5.26.json)） |
 
 ## 7. 诚实边界与还没答完的问题
 
-把截至 `v5.25` 的全部证据摊平之后，我们能站稳的结论很具体，**还没证完的缺口也同样具体**。为了不让任何读者把局部实测错看成全面定论，以下四条边界必须留在台面上：
+把截至 `v5.26` 的全部证据摊平之后，我们能站稳的结论很具体，**还没证完的缺口也同样具体**。为了不让任何读者把局部实测错看成全面定论，以下四条边界必须留在台面上：
 
-- **真实消费空间的跨周端到端净收益尚未收口。** 表 2 的绝大多数减负比例来自受控沙箱夹具上的单模型（`gpt-6.1-terra medium`）与 `5.25` 双模型（`deepseek-v4.1-flash` + `gpt-6.1-terra`）配对；386 条 Stage 5 真实会话证明了旧痛点的规模与 `ssot-check.py` 的 20 次拦截，但尚未完成 5 个真实消费空间全面迁入 `5.17` 分片、同步指令块与 `5.23`–`5.25` 主动整理后的跨周自然会话复测——尤其是把写手维护、读者复用与人工返工分钟数合在同一本总账里算清。
-- **跨宿主与跨模型的配对覆盖已部分拓宽，但仍不均衡。** `5.16`–`5.24` 的主矩阵几乎全跑在 Codex CLI 上；2026-11-28 先通过 644 条 Antigravity 消费会话只读审计（[2026-11-28 审计报告](../docs/2026-11-28-consumer-audit-and-checker-refinements.md)）定位并修复了日期列表流水盲区、格式 5 外部路由刷屏（`-70.3%` 输出行）、`--since` 存量错误混报、冷归档 Codex 链误报（`74 → 0`）与 Monorepo 嵌套子项目发现盲区（现已由 [`install.sh`](../install.sh) 在子目录 `--scope project` 安装时主动预警），随后借助可复用双宿主运行器 [`tests/benchmark/paired_runner.py`](../tests/benchmark/paired_runner.py) 完成了 25 会话跨模型实测（5 会话 `dsh` 初探 + 20 会话 `dsh` Flash 与 `codex` Terra 反向平衡配对，见[5.25 跨模型报告](../docs/2026-11-28-dsh-cross-model-and-closeout-fastpath-v5.25.md)），直接捕获并消除了 `ssot-closeout/SKILL.md` 长段在 Flash 上诱发的 4–5 倍快路径逃逸税（快路径输入 `-65.64%`，`codex` 同步降 `eff01 -31.17%`）。但 Claude Code 宿主尚未补齐同类冻结配对，不同宿主在提示缓存策略、文件读取截断阈值和工具批处理习惯上差异仍大，不能直接将双宿主沙箱降幅外推到所有宿主。
+- **真实消费空间的跨周端到端净收益尚未收口。** 表 2 的绝大多数减负比例来自受控沙箱夹具上的单模型（`gpt-6.1-terra medium`）及 `5.25`–`5.26` 跨模型（`deepseek-v4.1-flash`、`gpt-6.1-terra`、`gpt-6.1-sol`）配对；386 条 Stage 5 真实会话证明了旧痛点的规模与 `ssot-check.py` 的 20 次拦截，但尚未完成 5 个真实消费空间全面迁入 `5.17` 分片、同步指令块与 `5.23`–`5.26` 主动整理后的跨周自然会话复测——尤其是把写手维护、读者复用与人工返工分钟数合在同一本总账里算清。
+- **跨宿主与跨模型的配对覆盖已扩至三模型，但仍不均衡。** `5.16`–`5.24` 的主矩阵几乎全跑在 Codex CLI 上；2026-11-28 先通过 644 条 Antigravity 消费会话只读审计（[2026-11-28 审计报告](../docs/2026-11-28-consumer-audit-and-checker-refinements.md)）定位并修复了日期列表流水盲区、格式 5 外部路由刷屏（`-70.3%` 输出行）、`--since` 存量错误混报、冷归档 Codex 链误报（`74 → 0`）与 Monorepo 嵌套子项目发现盲区（现已由 [`install.sh`](../install.sh) 在子目录 `--scope project` 安装时主动预警），随后通过 [`tests/benchmark/paired_runner.py`](../tests/benchmark/paired_runner.py) 在 `5.25` 完成了 25 会话双宿主配对（`dsh` Flash + `codex` Terra，见[5.25 跨模型报告](../docs/2026-11-28-dsh-cross-model-and-closeout-fastpath-v5.25.md)），并在 `5.26` 进一步扩展至三模型 95 次隔离运行（新增 `codex` `gpt-6.1-sol`，见[5.26 漂移实证报告](../docs/2026-11-29-context-drift-local-skills-v5.26.md)）。但 **Claude Code** 与原文〔20〕所测的 **Gemini 3.8 Flash / Pro** 尚未补齐同类冻结配对，不同宿主在提示缓存策略、文件读取截断阈值和工具批处理习惯上差异仍大，不能直接将三模型沙箱结果外推到所有宿主。
 - **纯提示词路径存在天然天花板，宿主边界不能靠协议越俎代庖。** Stage 5 已经实测观察到重度改代码会话跳过收尾与检查器，因此对硬门禁有要求的仓库需要配合零 token 的 [`tools/ssot-precommit.sh`](../tools/ssot-precommit.sh)；而像宿主压缩抹除消息角色元数据〔13〕或真正的文件访问隔离，最终职责仍在宿主运行时，不在 Markdown 技能文本里。
 - **重型检索、离线提案与分支记忆继续受重开条件门控。** 2026-11-27 Batches 2–4 的 14 条外部前沿实证（本批 50 次顶层模型运行，连同 Batch 1 共 62 次，见[Batches 2–4 报告](../docs/2026-11-27-external-research-batches2-4-v5.24.md)）表明，现行 `5.24` 在绝大多数双时态、传闻回音室、经办人与签批人分离、多 worktree 隔离检查上已能过关。独立词法索引器、路径代码提及扫描、只读宿主 Hook 或分支级记忆 VCS 都保持暂缓，**直到真实消费现场明确撞上预声明的重开条件**（例如两次独立授权查询在路由与有界搜索后仍漏掉既有 owner），才打开下一轮对照实验。
 
@@ -198,3 +200,5 @@
 〔18〕 Operational Runbooks as Living Documents: A Longitudinal Study of Document Evolution under Assisted Post-Incident Revision, arXiv:2611.29097v1, 2026-11-21. https://arxiv.org/abs/2611.29097v1
 
 〔19〕 MemoryArena: Benchmarking Agent Memory in Interdependent Multi-Session Agentic Tasks, arXiv:2602.16313v2, 2026-02-18. https://arxiv.org/abs/2602.16313v2
+
+〔20〕 Patrick Kelly (Google AI), How Context Drift Impacts Your AI Agents, dev.to, 2026-11-26. https://dev.to/googleai/how-context-drift-impacts-your-ai-agents-1iph
