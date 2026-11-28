@@ -403,7 +403,7 @@ for rec in raw.split(b"\0"):
         or p == ssot_target
         or p.startswith(ssot_prefix)
         or low.endswith((".md", ".mdc"))
-        or p in (".cursorrules", ".windsurfrules", ".gitignore")
+        or p in (".cursorrules", ".windsurfrules", ".gitignore", ".gitmodules")
         or p.endswith("/.gitignore")
     ):
         initial.append(p)

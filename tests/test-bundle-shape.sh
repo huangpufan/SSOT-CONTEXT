@@ -687,6 +687,53 @@ else
   fail "README.md / README.zh.md parity failed: $README_ERR"
 fi
 
+check_living_paper_citations() {
+  python3 -B - "$1" <<'PY'
+import pathlib, re, sys
+
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+bib_match = re.search(r"^##\s+(?:参考文献|References)\s*$", text, re.M)
+if not bib_match:
+    sys.exit("missing '## 参考文献' or '## References' section")
+body, bib = text[:bib_match.start()], text[bib_match.end():]
+# Ignore inline code and fenced code blocks in body when scanning 〔N〕 citations.
+body_clean = re.sub(r"```.*?```", "", body, flags=re.S)
+body_clean = re.sub(r"`[^`]*`", "", body_clean)
+cited = {int(n) for n in re.findall(r"〔(\d+)〕", body_clean)}
+bib_nums = [int(n) for n in re.findall(r"^〔(\d+)〕", bib, re.M)]
+errors = []
+if not bib_nums:
+    errors.append("bibliography has no 〔N〕 entries")
+if len(bib_nums) != len(set(bib_nums)):
+    errors.append("duplicate bibliography entry numbers")
+expected = list(range(1, len(bib_nums) + 1))
+if bib_nums != expected:
+    errors.append(f"bibliography numbers {bib_nums} are not sequential 1..{len(bib_nums)}")
+bib_set = set(bib_nums)
+missing = sorted(cited - bib_set)
+unused = sorted(bib_set - cited)
+if missing:
+    errors.append(f"cited but missing from bibliography: {missing}")
+if unused:
+    errors.append(f"in bibliography but never cited in body: {unused}")
+if errors:
+    sys.exit("; ".join(errors))
+PY
+}
+printf '# Paper\n\nClaim 〔1〕 and 〔2〕.\n\n## 参考文献\n\n〔1〕 Ref one.\n' > "$PROBE_DIR/paper-missing.md"
+check_living_paper_citations "$PROBE_DIR/paper-missing.md" >/dev/null 2>&1 &&
+  fail "living-paper citation check accepted missing bibliography entry" ||
+  pass "living-paper citation check rejects missing bibliography entry"
+printf '# Paper\n\nClaim 〔1〕.\n\n## 参考文献\n\n〔1〕 Ref one.\n\n〔2〕 Unused ref.\n' > "$PROBE_DIR/paper-unused.md"
+check_living_paper_citations "$PROBE_DIR/paper-unused.md" >/dev/null 2>&1 &&
+  fail "living-paper citation check accepted unused bibliography entry" ||
+  pass "living-paper citation check rejects unused bibliography entry"
+if PAPER_ERR="$(check_living_paper_citations "$PROJECT_ROOT/paper/LIVING-PAPER.md" 2>&1)"; then
+  pass "paper/LIVING-PAPER.md inline 〔N〕 citations match bibliography 1-to-1"
+else
+  fail "paper/LIVING-PAPER.md citation check failed: $PAPER_ERR"
+fi
+
 # 6. Protocol text read by agents stays in English (inline code may quote
 # headings or values in other languages).
 CN_FILES=()

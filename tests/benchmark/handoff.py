@@ -13,6 +13,7 @@ import traceback
 
 sys.dont_write_bytecode = True
 
+import economics
 import run
 import handoff_cases as cases
 
@@ -41,7 +42,7 @@ def prepare(args):
     root.mkdir(parents=True)
     harness = root / 'harness/benchmark'
     harness.mkdir(parents=True)
-    for name in ('run.py', 'cases.py', 'handoff.py', 'handoff_cases.py', 'judgment_cases.py'):
+    for name in ('economics.py', 'run.py', 'cases.py', 'handoff.py', 'handoff_cases.py', 'judgment_cases.py'):
         shutil.copy2(HERE / name, harness / name)
     if (HERE / 'fixtures').is_dir():
         shutil.copytree(HERE / 'fixtures', harness / 'fixtures')
@@ -505,17 +506,36 @@ def report(root):
             if errors:
                 result = {**result, 'state': 'observer_failure', 'report_error': '; '.join(str(error) for error in [result.get('report_error'), *errors] if error)}
             total, observed, complete = cost_totals(turns)
+            w_total, _, w_complete = cost_totals([t for t in turns if t['phase'].startswith('writer-')])
+            c_total, _, c_complete = cost_totals([t for t in turns if t['phase'] == 'consumer'])
             rows.append({'case': case, 'arm': arm, 'state': result['state'], 'phase': result.get('phase'),
                          'turns': turns, 'costs': total, 'observed_costs': observed, 'costs_complete': complete,
+                         'writer_costs': w_total if w_complete else None,
+                         'consumer_costs': c_total if c_complete else None,
                          'report_error': result.get('report_error')})
     calibration = {}
     for case in selected:
         states = {r['arm']: r['state'] for r in rows if r['case'] == case}
         calibration[case] = states['ceiling'] == 'passed' and all(states[a] == 'calibration_passed' for a in ('floor', 'stale'))
-    comparisons = [{'case': case, 'pair': [left, right],
-                    'eligible': plan.get('cases', {}).get(case, {}).get('contract', {}).get('comparison_supported', True)
-                    and calibration[case] and all(any(r['case'] == case and r['arm'] == arm and r['state'] == 'passed' and r['costs_complete'] for r in rows) for arm in (left, right))}
-                   for case in selected for left, right in (('plain', 'baseline'), ('baseline', 'candidate'))]
+    by_case_arm = {(r['case'], r['arm']): r for r in rows}
+    comparisons = []
+    for case in selected:
+        for left, right in (('plain', 'baseline'), ('baseline', 'candidate')):
+            lr, rr = by_case_arm.get((case, left)), by_case_arm.get((case, right))
+            eligible = bool(
+                plan.get('cases', {}).get(case, {}).get('contract', {}).get('comparison_supported', True)
+                and calibration[case]
+                and lr and rr
+                and lr['state'] == 'passed' and lr['costs_complete']
+                and rr['state'] == 'passed' and rr['costs_complete']
+            )
+            entry = {'case': case, 'pair': [left, right], 'eligible': eligible}
+            if eligible:
+                entry['economics'] = economics.writer_reader_economics(
+                    lr['writer_costs'], rr['writer_costs'],
+                    lr['consumer_costs'], rr['consumer_costs'],
+                )
+            comparisons.append(entry)
     capture_goal = plan.get('capture_goal', 'automatic')  # Plans predating this field used automatic capture.
     save(root / 'report.json', {'limits': plan['limits'], 'confirmation': plan.get('confirmation'),
          'capture_goal': capture_goal, 'report_error': frozen_error,
@@ -533,6 +553,19 @@ def report(root):
         lines.append(f"| {r['case']} | {r['arm']} | {r['state']} | {r['phase'] or '—'} | {display('seconds')} | {display('input_tokens')} | {display('output_tokens')} |")
     if frozen_error:
         lines += ['', frozen_error]
+    eligible_econ = [c for c in comparisons if c.get('eligible') and c.get('economics')]
+    if eligible_econ:
+        lines += ['', '## Writer vs. reader sensitivity and payback (METHOD.md)', '',
+                  'Disclosed weights: `eff01` = 1.0x uncached + 0.1x cached + 4.0x output; `eff10` = 1.0x input + 4.0x output. Prefix-cache exposure: isolated per-attempt home.', '',
+                  '| Task | Comparison | Profile | Writer delta | Reader saving | Payback reads | Status |',
+                  '| --- | --- | --- | ---: | ---: | ---: | --- |']
+        for comp in eligible_econ:
+            for prof in ('eff01', 'eff10'):
+                p = comp['economics']['profiles'][prof]
+                wd = f"{p['writer_delta']:+.1f}" if p['writer_delta'] is not None else 'unknown'
+                rs = f"{p['reader_saving']:+.1f}" if p['reader_saving'] is not None else 'unknown'
+                pb = str(p['payback_reads']) if p['payback_reads'] is not None else 'unknown'
+                lines.append(f"| {comp['case']} | {comp['pair'][0]} -> {comp['pair'][1]} | {prof} | {wd} | {rs} | {pb} | {p['payback_status']} |")
     lines += ['', 'Calibration valid (ceiling plus reviewed absent/stale controls): ' + json.dumps(calibration),
               'Prior exposure and earlier experiment roots belong in the accompanying maintainer report; this report does not track them automatically.',
               'Cost comparisons require valid calibration and both accepted tasks with native usage. Failed controls invalidate comparison, not the retained observations.']

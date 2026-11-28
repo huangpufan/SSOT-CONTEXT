@@ -1387,7 +1387,10 @@ find_local_installed_template() {
   repo_root="$(infer_instruction_root "$target_file")"
   local -a proj_roots=("$repo_root")
   if command -v git >/dev/null 2>&1; then
-    target_git_root="$(git -C "$repo_root" rev-parse --show-toplevel 2>/dev/null || true)"
+    target_git_root="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE \
+      -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_SHALLOW_FILE \
+      -u GIT_PREFIX -u GIT_IMPLICIT_WORK_TREE \
+      git -C "$repo_root" rev-parse --show-toplevel 2>/dev/null || true)"
     if [[ -n "$target_git_root" && -d "$target_git_root" ]]; then
       target_git_root="$(cd "$target_git_root" 2>/dev/null && pwd -P)" || target_git_root=""
     fi

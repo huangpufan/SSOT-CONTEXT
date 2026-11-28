@@ -776,6 +776,26 @@ class PrecommitHookTest(unittest.TestCase):
         self.assertIn("workarounds.md", combined)
         self.assertIn("ssot-check: PASS", combined)
 
+    def test_targeted_snapshot_materializes_gitmodules_for_submodule_parity(self):
+        # Register a submodule path in .gitmodules (without 160000 gitlink yet) and force snapshot
+        # mode via an untracked file; ssot-check.py's load_submodule_roots() must see .gitmodules.
+        (self.repo / ".gitmodules").write_text(
+            '[submodule "ext/mod"]\n\tpath = ext/mod\n\turl = https://example.invalid/mod.git\n',
+            encoding="utf-8",
+        )
+        (self.repo / "ext/mod").mkdir(parents=True)
+        (self.repo / "SSOT/architecture.md").write_text(
+            "# Architecture\n\nSee [Submodule](../ext/mod/README.md).\n",
+            encoding="utf-8",
+        )
+        self.git("add", ".gitmodules", "SSOT/architecture.md")
+        (self.repo / "untracked-force-snap.txt").write_text("snap\n", encoding="utf-8")
+        res = self.git("commit", "-m", "link to unpopulated gitmodules submodule in snapshot mode")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        combined = res.stdout + res.stderr
+        self.assertIn("nested repository/submodule is not populated here", combined)
+        self.assertIn("ssot-check: PASS", combined)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

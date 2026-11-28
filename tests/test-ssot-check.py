@@ -3454,6 +3454,104 @@ class CheckerTest(unittest.TestCase):
         self.assertNotIn("archive/snap/AGENTS.md", out_codex)
         self.assertNotIn("03_验证归档", out_codex)
 
+    def test_rsi_unchecked_fail_closed_since_target_scope_and_codex_override_edges(self):
+        import importlib.util
+        from unittest.mock import patch
+
+        # 1. Fail-closed UNCHECKED guard: Report.add("UNCHECKED", ...) and git check-ignore
+        #    failures must both produce verdict INCOMPLETE and exit code 3 (never PASS/0).
+        spec = importlib.util.spec_from_file_location("ssot_check_mod", CHECKER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        rep = mod.Report(self.ssot)
+        rep.add("UNCHECKED", os.path.join(self.ssot, "README.md"), None, "synthetic unchecked guard")
+        self.assertEqual(len(rep.unchecked), 1)
+        self.assertEqual(rep.lines, [])
+
+        self.valid()
+        self.git("init", "-q")
+        self.commit("baseline for unchecked check-ignore")
+        orig_run = mod.subprocess.run
+
+        def fail_check_ignore(cmd, *args, **kwargs):
+            if "check-ignore" in cmd:
+                return subprocess.CompletedProcess(cmd, 128, b"", b"fatal: bad ignore")
+            return orig_run(cmd, *args, **kwargs)
+
+        with patch.object(mod.subprocess, "run", side_effect=fail_check_ignore):
+            import io
+            buf = io.StringIO()
+            with patch.object(sys, "stdout", buf):
+                rc = mod.main(["ssot-check.py", self.ssot])
+        out_inc = buf.getvalue()
+        self.assertEqual(rc, 3, out_inc)
+        self.assertIn("UNCHECKED gitignored links: git check-ignore failed (exit 128)", out_inc)
+        self.assertIn("ssot-check: INCOMPLETE", out_inc)
+
+        # 2. --since <commit> classifies broken links and broken heading anchors caused by
+        #    deleting or editing the TARGET file (while leaving the SSOT doc untouched) as
+        #    in-scope touched errors rather than mislabeling them pre-existing.
+        self.write("old-broken.md", "# Old\n\nSee [Pre](never-existed.md).\n")
+        os.makedirs(os.path.join(self.repo, "src"), exist_ok=True)
+        with open(os.path.join(self.repo, "src", "legacy file.py"), "w", encoding="utf-8") as handle:
+            handle.write("x = 1\n")
+        with open(os.path.join(self.repo, "src", "spec.md"), "w", encoding="utf-8") as handle:
+            handle.write("# Spec\n\n## Old Heading\n\nBody.\n")
+        self.write(
+            "architecture.md",
+            ARCHITECTURE + "\nSee [Code](../src/legacy%20file.py) and [Spec](../src/spec.md#old-heading).\n",
+        )
+        self.commit("baseline with pre-existing broken link and valid target links")
+
+        code, out_base = self.run_checker(self.ssot, "--since", "HEAD")
+        self.assertEqual(code, 1, out_base)
+        self.assertIn("INFO  .  since HEAD: 0 error(s) in touched files, 1 pre-existing error(s) in untouched files", out_base)
+
+        # Delete the linked target file (with a space in its name) without touching architecture.md.
+        os.remove(os.path.join(self.repo, "src", "legacy file.py"))
+        # Rename the linked heading in src/spec.md without touching architecture.md.
+        with open(os.path.join(self.repo, "src", "spec.md"), "w", encoding="utf-8") as handle:
+            handle.write("# Spec\n\n## New Heading\n\nBody.\n")
+        code, out_after = self.run_checker(self.ssot, "--since", "HEAD")
+        self.assertEqual(code, 1, out_after)
+        self.assertIn("INFO  .  since HEAD: 2 error(s) in touched files, 1 pre-existing error(s) in untouched files", out_after)
+        os.remove(os.path.join(self.ssot, "old-broken.md"))
+        self.write("architecture.md", ARCHITECTURE)
+        self.commit("restore clean baseline")
+
+        # 3. check_codex_chain() catches a gitignored root AGENTS.override.md, skips empty 0-byte
+        #    AGENTS.override.md (falling back to AGENTS.md), and scans a gitignored Format-5 space.
+        with open(os.path.join(self.repo, ".gitignore"), "w", encoding="utf-8") as handle:
+            handle.write("AGENTS.override.md\nprivate-f5/\n")
+        self.commit("ignore AGENTS.override.md and private-f5")
+
+        ovr_root = os.path.join(self.repo, "AGENTS.override.md")
+        with open(ovr_root, "w", encoding="utf-8") as handle:
+            handle.write("o" * 33500)
+        out_root_ovr = self.assert_clean()
+        self.assertIn("WARN  ../AGENTS.override.md  Codex instruction chain is 33500 bytes", out_root_ovr)
+
+        # Empty 0-byte AGENTS.override.md falls back to AGENTS.md (matching Codex).
+        with open(ovr_root, "w", encoding="utf-8") as handle:
+            handle.write("")
+        with open(os.path.join(self.repo, "AGENTS.md"), "w", encoding="utf-8") as handle:
+            handle.write("a" * 33100)
+        out_empty_ovr = self.assert_clean()
+        self.assertIn("WARN  ../AGENTS.md  Codex instruction chain is 33100 bytes", out_empty_ovr)
+        os.remove(ovr_root)
+        os.remove(os.path.join(self.repo, "AGENTS.md"))
+
+        # Gitignored Format-5 space inside a parent git repo still checks its own AGENTS.md.
+        f5_ign = os.path.join(self.repo, "private-f5")
+        os.makedirs(f5_ign)
+        with open(os.path.join(f5_ign, "CONTEXT.md"), "w", encoding="utf-8") as handle:
+            handle.write("---\nssot_format: 5\nlanguage: en\n---\n\n# Private Space\n\n## Invariants\n\nNone.\n")
+        with open(os.path.join(f5_ign, "AGENTS.md"), "w", encoding="utf-8") as handle:
+            handle.write("p" * 33200)
+        code, out_f5_ign = self.run_checker(os.path.join(f5_ign, "CONTEXT.md"))
+        self.assertEqual(code, 0, out_f5_ign)
+        self.assertIn("WARN  AGENTS.md  Codex instruction chain is 33200 bytes", out_f5_ign)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

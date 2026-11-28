@@ -1614,5 +1614,24 @@ else
   fail "scenario43: upgrade from authentic v2-final failed (rc=$V2_UPG_RC, out=$V2_UPG_OUT)"
 fi
 
+# Scenario 44: --check-block isolates target repo root from ambient GIT_DIR/GIT_WORK_TREE env vars
+# (e.g. when invoked from a Git hook or another worktree).
+SCENARIO44="$WORK_ROOT/scenario44"
+mkdir -p "$SCENARIO44/other-repo" "$SCENARIO44/target-repo/nested" "$SCENARIO44/userhome"
+git -C "$SCENARIO44/other-repo" init -q
+git -C "$SCENARIO44/target-repo" init -q
+HOME="$SCENARIO44/userhome" SOURCE_DIR="$PROJECT_ROOT" \
+  bash -c "cd '$SCENARIO44/target-repo' && bash '$INSTALLER' --quickstart --agent codex --scope project --lang en" >/dev/null 2>&1
+cp "$PROJECT_ROOT/skills/ssot-bootstrap/assets/templates/en/adapter-thin.md" "$SCENARIO44/target-repo/nested/AGENTS.md"
+S44_OUT="$(env -u SOURCE_DIR HOME="$SCENARIO44/userhome" \
+  GIT_DIR="$SCENARIO44/other-repo/.git" GIT_WORK_TREE="$SCENARIO44/other-repo" \
+  bash -c "cd '$SCENARIO44/other-repo' && bash '$INSTALLER' --check-block '$SCENARIO44/target-repo/nested/AGENTS.md'" 2>&1)"
+S44_RC=$?
+if [[ $S44_RC -eq 0 ]] && grep -q 'managed block up-to-date' <<< "$S44_OUT"; then
+  pass "scenario44: --check-block ignores ambient GIT_DIR/GIT_WORK_TREE when locating target repo skills"
+else
+  fail "scenario44: --check-block was polluted by ambient GIT_DIR/GIT_WORK_TREE (rc=$S44_RC, out=$S44_OUT)"
+fi
+
 echo "=== RESULT: pass=$PASS fail=$FAIL ==="
 [[ $FAIL -eq 0 ]] && exit 0 || exit 1
