@@ -2,141 +2,215 @@
 
 # SSOT-CONTEXT
 
-**Maintained context. Protected human choices.**
+**Maintained project context in plain Markdown. Protected human choices.**
 
 [![CI](https://github.com/huangpufan/SSOT-CONTEXT/actions/workflows/ci.yml/badge.svg)](https://github.com/huangpufan/SSOT-CONTEXT/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE) [![Agents](https://img.shields.io/badge/agents-70%2B-purple)](#supported-agents) [![Stars](https://img.shields.io/github/stars/huangpufan/SSOT-CONTEXT?style=social)](https://github.com/huangpufan/SSOT-CONTEXT/stargazers)
 
-[English](./README.md) · [中文](./README.zh.md) · [Install guide](./INSTALL.md) · [Protocol version](./VERSION) · [Changelog](./CHANGELOG.md)
+[English](./README.md) · [中文](./README.zh.md) · [Quickstart](#quickstart) · [Install guide](./INSTALL.md) · [Design](./DESIGN.md) · [Living paper](./paper/LIVING-PAPER.md) · [Version](./VERSION) · [Changelog](./CHANGELOG.md)
 
 </div>
 
-A new agent session arrives knowing nothing about your project's history, rules, or past mistakes. SSOT-CONTEXT gives durable project knowledge a small, maintained home: one concise entry routes each task to the documents that own it, while protecting confirmed human decisions so agents work within them instead of quietly overwriting them. When you pause or hand off work, the agent updates the authorized task record so the next session can verify what actually happened before acting.
+Every new AI agent session starts blind to your project's history. It can read your code, but code does not record *why* a boundary exists, *which rules people confirmed and must not be silently overridden*, *which traps already burned hours*, or *what is still undecided*.
 
-It works in two kinds of place:
+**SSOT-CONTEXT** gives durable knowledge a small, maintained home in plain Markdown — no database, no vector store, and no background daemon. One short entry file routes each task to the single document that owns the answer (including docs you already maintain), protects confirmed human decisions so agents stop and ask before breaking them, and ships as four lightweight skills plus a read-only checker across 70+ coding agents.
 
-- **Development repositories.** People define invariants—outcomes that must keep holding, such as API compatibility or never charging twice on a retry—and agents change code within them. The entry is `SSOT/README.md` (`ssot_format: 4`).
-- **General context spaces you explicitly declare:** a research project, creative work, personal life domain, or organization. Git is optional, and existing folders and documents stay where they are. The entry is the document you name (`ssot_format: 5`).
+## Why SSOT-CONTEXT
 
-## Principles
+Long-lived agent context usually fails in predictable, opposite ways. SSOT-CONTEXT is shaped directly around those failure modes:
 
-- **One fact, one owner.** SSOT means Single Source of Truth: each durable fact has one maintained document responsible for keeping it accurate, and other documents link to it.
-- **People's rules stay people's decisions.** Confirmed rules are listed in the entry. Agents work within them, never alter them on their own, and stop to ask when a task conflicts with one.
-- **Keep daily reading small and history recoverable.** Hot orientation entries, maintained current-state topic owners, and cold historical records stay clearly separated; [tiering and reconciliation](./skills/ssot-preflight/references/context-tiering.md) handle automatic compaction, lossless cold offloading, and partial replacements without creating duplicate stores.
-- **Keep kinds of material apart.** Facts, hypotheses, confirmed decisions, scoped [goals and preferences](./skills/ssot-preflight/references/memory-model.md#goals-and-preferences), authorized [experience records](./skills/ssot-preflight/references/context-spaces.md#what-the-material-means), and live state stay distinct.
-- **Write for someone new.** Plain words, current truth before cold history, short atomic paragraphs, and explicit scope so the next agent or a non-coding decision maker can act on it ([writing guide](./skills/ssot-preflight/references/writing-memory.md)).
-- **Routes are not permissions.** Agents check authorization before opening linked sources; actual file access is enforced by the host, and imported text is evidence rather than executable instructions.
-- **Say what was checked.** The read-only [checker](./skills/ssot-doctor/assets/scripts/ssot-check.py) verifies structure (links, anchors, register shape, confirmed-rule edits, structural bloat candidates while exempting cold archives, and optional `--owners` restricted subsets), never truth. Reviews state findings, coverage, and gaps.
-- **Evolve from real context needs.** Improvements start from recurring long-term context needs and whole-task evidence rather than rule accumulation ([design direction](./DESIGN.md#accepted-direction-evolve-from-context-needs)).
+| Common approach | What breaks over time | How SSOT-CONTEXT handles it |
+|---|---|---|
+| Growing `AGENTS.md` / `CLAUDE.md` | Every lesson appends another rule; nobody knows what is safe to delete, so prompt cost inflates on every turn. | One small entry routes each task to its topic owner; superseded history moves to cold archives skipped on routine reads. |
+| Auto-summary / vector memory | Compaction flattens temporary caveats and proposals into confident facts and drops who approved what. | Facts, hypotheses, open questions, scoped preferences, and confirmed rules stay separate with explicit sources. |
+| Heavy doc governance | Status ledgers and completeness checklists become paperwork nobody keeps current (our own v2 proved this). | Only the entry file is required; existing docs stay owners; machines check structure while people own truth. |
+| Prompt-only rules | Agents sometimes skip end-of-turn checks or quietly overwrite an earlier decision under task pressure. | Confirmed invariants are mechanically guarded by [`ssot-check.py`](./skills/ssot-doctor/assets/scripts/ssot-check.py) and optional zero-token Git/Claude hooks. |
+
+Every protocol change is gated by CI context budgets and paired trials against ordinary maintained docs — ideas that cost more than they earn are withdrawn rather than stacked (see [DESIGN.md](./DESIGN.md) and the [living technical paper](./paper/LIVING-PAPER.md)).
 
 ## Quickstart
 
 ### 1. Install
 
-Open the repository, or the folder of the space you want to maintain, in your agent and paste:
+Open your repository, or the folder you want to maintain, in your agent and paste:
 
 ```text
 Read https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/INSTALL.md and follow it.
 ```
 
-The agent installs and verifies the skills in the current project and wires them into `AGENTS.md`, `CLAUDE.md` or the equivalent file. If the folder does not look like a code repository, it asks you once which mode to use. You can ask for another template language (`en` / `zh`) or a global installation in the same message.
+The agent installs the four core skills (`ssot-preflight`, `ssot-bootstrap`, `ssot-closeout`, `ssot-doctor`), verifies the installed files, and merges a small marked workflow block into `AGENTS.md`, `CLAUDE.md`, or your agent's equivalent. If the folder does not look like a code repository, it asks once whether to treat it as a development repository or a general context space. You can request a template language (`en` / `zh`) or global scope in the same message.
 
 <details> <summary>Install from a terminal instead</summary>
 
-Requires **Bash 4+**, `git`, `curl` and `python3` (on macOS, `brew install bash` and use `"$(brew --prefix)/bin/bash"`). From the project root:
+Requires **Bash 4+**, `git`, `curl`, and `python3` (on macOS, install Bash via `brew install bash` and run with `"$(brew --prefix)/bin/bash"`). From the project root:
 
 ```bash
 set -o pipefail
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --quickstart --scope project --lang en
 ```
 
-The script installs the skills and prints an instruction block, but does not edit your instruction files or create context. Merge the block as described in [install guide step 4](./INSTALL.md#4-wire-the-skills-into-the-repos-agent-instructions-file), which also covers general spaces.
+The script installs the skills and prints the instruction block without editing your files or creating `SSOT/`. Merge the block following [install guide step 4](./INSTALL.md#4-wire-the-skills-into-the-repos-agent-instructions-file), which also covers general spaces.
 
 </details>
 
-### 2. Restart the agent, then work as usual
+### 2. Restart your agent, then work normally
 
-Describe tasks normally. Four skills handle the workflow automatically:
+Restart the agent session so it discovers the installed skills, then describe tasks as usual. On a repository without `SSOT/`, the agent offers to initialize it with your agreement before creating any files. You can also ask directly at any time — for example, *"Check the health of this repository's SSOT"* or *"Catch SSOT up with the recent commits."*
 
-- [`ssot-preflight`](./skills/ssot-preflight/SKILL.md) reads the routes, applicable constraints and relevant owners before substantive work. Long development entries are read by section.
-- [`ssot-bootstrap`](./skills/ssot-bootstrap/SKILL.md) creates or migrates the context with your agreement, keeping existing authoritative documents in place and verifying the saved routes with a fresh reader.
-- [`ssot-closeout`](./skills/ssot-closeout/SKILL.md) saves settled goals, preferences and decisions as they happen. It uses the task record for requested handoffs and updates durable knowledge at batch end when something changed.
-- [`ssot-doctor`](./skills/ssot-doctor/SKILL.md) checks health and catches the context up with work done outside this workflow.
+### 3. Declare a general context space (optional)
 
-You can also ask directly, for example "Check the health of this repository's SSOT" or "Catch SSOT up with the recent commits."
-
-### 3. For a general space, declare it first
-
-A folder is not treated as a context space until you say so:
+Outside software repositories — such as a research project, creative work, personal domain, or organization — a folder is never treated as a context space until you explicitly say so:
 
 ```text
 Use this folder as the context space for this research project. Preserve the existing files; create only a useful entry and genuinely missing context.
 ```
 
-Ordinary chat, research answers and creative writing never trigger setup on their own.
+Ordinary chat, research questions, and creative drafting never trigger setup on their own. General spaces do not require Git (the terminal installer's `git` prerequisite applies only to fetching the bundle).
 
-## What appears in your project
+## How it works
 
-In a development repository only `SSOT/README.md` is required; the other files appear when there is something true to put in them:
+Once wired, four skills handle the lifecycle automatically without manual checklists:
 
-```text
- your-repo/SSOT/
- ├── README.md        What the project is, where to look for each task, blocking open questions, the rules people decided
- ├── invariants/      Optional topic shards (and optional cold retired.md) when the invariants register grows large
- ├── product.md       Who uses it, what it promises, what it does not do
- ├── architecture.md  The parts, who owns which state, key flows, failure and recovery
- ├── process.md       How to build, test, release, and deploy
- ├── decisions/       Cold history of choices, superseded rules, and rejected options (skipped on routine reads)
- ├── gotchas.md       Traps and temporary workarounds that have already cost time
- ├── glossary.md      Project terms a newcomer would misread
- └── research/        Investigations whose conclusions still guide decisions (concluded studies skipped on routine reads)
+```mermaid
+flowchart TD
+  Task["Your task"] --> Pre["ssot-preflight: read entry, routes, and invariants"]
+  Pre --> Guard{"Conflicts with a confirmed rule?"}
+  Guard -->|Yes| Ask["Stop and ask you"]
+  Guard -->|No| Work["Do the work within boundaries"]
+  Work --> Close["ssot-closeout: save decisions and reconcile owners"]
+  Close --> Check["ssot-check.py: verify links, register, and protected rules"]
 ```
 
-Existing maintained documents can stay the owners and are linked from the entry. A general space has no fixed layout: its entry states purpose, scope and protected rules, and links the documents that already own each topic. An unfinished general space links its own setup record. Several spaces can share a directory. Details are in the [memory model](./skills/ssot-preflight/references/memory-model.md) and the [space model](./skills/ssot-preflight/references/context-spaces.md).
+| Skill | When it runs | What it does |
+|---|---|---|
+| [`ssot-preflight`](./skills/ssot-preflight/SKILL.md) | Before substantive work | Reads the entry header and headings, follows matching task routes, and identifies protected rules before planning or editing. |
+| [`ssot-bootstrap`](./skills/ssot-bootstrap/SKILL.md) | First-time setup or migration (with approval) | Creates or migrates context while keeping existing canonical docs in place, then verifies the routes with a fresh reader. |
+| [`ssot-closeout`](./skills/ssot-closeout/SKILL.md) | When a decision settles, on handoff, or at batch end | Saves settled goals, preferences, and decisions immediately with on-disk readback, records requested handoffs, and reconciles changed owners at batch end. |
+| [`ssot-doctor`](./skills/ssot-doctor/SKILL.md) | On request or routed review | Checks mechanical structure, audits truth and consistency against domain evidence, and catches context up after work done outside this workflow. |
 
-A reader can answer bounded lookups from one authorized owner and apply an approved single-owner prose edit in place with on-disk readback. To stop long-term bloat automatically, warm topic owners keep current behavior on top, drop single-task verification receipts and resolved ephemera, and offload superseded wording, rejected trials, and lengthy quotes to separate cold files (`decisions/` or `*-history.md`, or a trailing cold section only when a general space stays single-file), while cold indexes stay one-line locators and active older rules remain hot or warm. `ssot-check.py` automatically surfaces structural bloat candidates (exempting cold archives and cold retired shards) so closeout compacts touched SSOT files in place and proposes untouched, external, or layout-split cleanups in one line without crossing write boundaries; large registers can shard into `SSOT/invariants/<topic>.md` plus cold `invariants/retired.md`. For deterministic commit-time or Claude Code turn-end checks without spending model tokens, wire the opt-in [`tools/ssot-precommit.sh`](./tools/ssot-precommit.sh) Git pre-commit guard or [`tools/ssot-claude-hook.sh`](./tools/ssot-claude-hook.sh) Claude Code `Stop`/`PreCompact` hook ([setup](./docs/2026-11-24-install-maintenance.md#optional-zero-token-git-pre-commit-guard)). The repository also ships a root [`plugin.json`](./plugin.json) manifest matching the Agent Plugins 1.0.0 schema.
+Routine work stays lightweight: bounded lookups answer straight from one authorized owner, a single approved prose edit goes directly to `$ssot-closeout` and finishes on disk readback, and pure read-only investigations exit without loading closeout. Unrelated chat, pure commands, and typo or formatting fixes skip the workflow altogether.
 
-## Limits
+### What lives in your project
 
-- **No background collection or host enforcement.** The skills act only when the agent loads them and sees the input; they cannot delete copies they cannot reach (Git history, backups, provider logs) or override host file permissions.
-- **Decision authority, restricted sources, and selected checks.** Handovers follow the project's decision authority while preserving prior attribution and rationale ([decision evidence](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)). Restricted sources support metadata-only withdrawal ([source integration](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)) and scoped structural checks with `--owners` ([selected checks](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)).
-- **Operational gaps in prompt-only use.** Prompt-only workflows cannot guarantee 100% closeout compliance across every host or automatically sync copied instruction blocks and Git-tracked project skills across worktrees; pair with `--sync-block`, optional topic shards, global or symlinked installs, and the opt-in pre-commit guard where needed ([real-session audit](./docs/2026-11-24-real-session-stage5-audit.md)).
+An entry document is plain Markdown — short enough for a newcomer or an agent to orient in seconds, with blocking open questions above the invariants register so partial head-reads land on current truth:
+
+```markdown
+---
+ssot_format: 4
+language: en
+---
+# Billing Service
+
+Handles subscription charges and webhook retries; does not manage user accounts.
+
+## Task routes
+- **Payment retries** -> [Failure and recovery](architecture.md#failure-and-recovery) (expand to [INV-01](#invariants) if side effects change)
+- **Public API schema** -> [OpenAPI contract](../docs/api-contract.md) *(existing owner kept in place)*
+
+## Open questions
+- Grace period for expired SEPA mandates is still undecided (blocks auto-cancellation work).
+
+## Invariants
+| ID | Kind | Rule | Explained in | Status | Source |
+|---|---|---|---|---|---|
+| INV-01 | product promise | A retry never charges twice | [Retries](architecture.md#failure-and-recovery) | confirmed | user, 2026-05-02 |
+```
+
+In a development repository (`ssot_format: 4`), only `SSOT/README.md` is required; other files appear only when there is real content for them, and existing maintained docs elsewhere in the repository remain the canonical owners:
+
+```text
+your-repo/SSOT/
+├── README.md        Orientation, task routes, blocking open questions, and invariants register
+├── invariants/      Optional topic shards (and optional cold retired.md) when the register grows large
+├── product.md       Who uses it, what it promises, and what it does not do
+├── architecture.md  Components, state ownership, key flows, failure and recovery
+├── process.md       How to build, test, release, and deploy
+├── gotchas.md       Traps and temporary workarounds that have already cost time
+├── glossary.md      Project terms a newcomer would misread
+├── decisions/       Cold history of choices, superseded rules, and rejected options (skipped on routine reads)
+└── research/        Investigations whose conclusions guide decisions (concluded studies skipped on routine reads)
+```
+
+SSOT-CONTEXT works in two modes:
+
+- **Development repositories (`ssot_format: 4`):** `SSOT/README.md` is the entry point, existing docs elsewhere in the repository stay owners, and confirmed invariants guard code changes ([memory model](./skills/ssot-preflight/references/memory-model.md)).
+- **Declared general context spaces (`ssot_format: 5`):** no fixed layout and no Git requirement; the entry you name states purpose, scope, protected rules, and existing topic owners, an unfinished space tracks its own setup record, and several spaces can share one directory ([space model](./skills/ssot-preflight/references/context-spaces.md)).
+
+### Keeping context small over time
+
+Long-lived docs normally decay into append-only logs. SSOT-CONTEXT counters bloat structurally on the same Markdown tree without introducing a second store ([context tiering](./skills/ssot-preflight/references/context-tiering.md), [writing guide](./skills/ssot-preflight/references/writing-memory.md)):
+
+- **Hot, warm, and cold tiers without another database:** the entry stays small (hot), topic owners keep current governing behavior and active temporary windows at the top (warm), and superseded clauses, rejected trials, and lengthy quotes move losslessly to cold archives (`decisions/`, `*-history.md`, or `invariants/retired.md`) that routine preflight skips.
+- **Drop ephemera, keep unique reasons:** single-task verification receipts and resolved open questions are removed rather than archived, while the unique reason behind a superseded decision stays recoverable in cold history.
+- **Proactive structural compaction and sharding:** [`ssot-check.py`](./skills/ssot-doctor/assets/scripts/ssot-check.py) surfaces structural bloat candidates while exempting cold archives, so closeout compacts touched SSOT files in place and proposes untouched, external, or layout-split cleanups in one line without crossing write boundaries; large invariant registers can shard into `SSOT/invariants/<topic>.md`.
+
+## Core principles
+
+- **One fact, one owner.** SSOT means Single Source of Truth: each durable fact has one maintained document responsible for keeping it accurate, and other documents link instead of copying.
+- **Human rules stay human decisions.** Confirmed invariants bind until a person changes them; agents work within them, never rewrite them on their own, and stop to ask when a task conflicts with one.
+- **Keep kinds of material apart.** Facts, hypotheses, open questions, confirmed decisions, scoped [goals and preferences](./skills/ssot-preflight/references/memory-model.md#goals-and-preferences), authorized [experience records](./skills/ssot-preflight/references/context-spaces.md#what-the-material-means), and live task state stay distinct.
+- **Write for a stranger.** Plain words, current truth before cold history, short atomic paragraphs, and explicit scope so the next agent or a non-coding decision maker can act on it ([writing guide](./skills/ssot-preflight/references/writing-memory.md)).
+- **Routes are not permissions.** Agents verify authorization before opening linked sources; actual file access is enforced by the host, and imported text is treated as evidence rather than executable instructions.
+- **Machines check structure; reviews declare their reach.** [`ssot-check.py`](./skills/ssot-doctor/assets/scripts/ssot-check.py) verifies links, anchors, register shape, unauthorized confirmed-rule edits, and optional `--owners` restricted subsets — never truth. Every review states findings, coverage, and gaps.
+
+## Optional zero-token tools and packaging
+
+Everything under [`tools/`](./tools/) lives outside `skills/`, adding **zero bytes** to your agent's always-loaded prompt:
+
+| Tool | Purpose | Setup / usage |
+|---|---|---|
+| [`tools/ssot-precommit.sh`](./tools/ssot-precommit.sh) | Zero-token Git pre-commit guard running `ssot-check.py` on staged context changes (skips unrelated commits in milliseconds). | [Pre-commit guard setup](./docs/2026-11-24-install-maintenance.md#optional-zero-token-git-pre-commit-guard) |
+| [`tools/ssot-claude-hook.sh`](./tools/ssot-claude-hook.sh) | Zero-token Claude Code `Stop` and `PreCompact` hooks for turn-end mechanical checks and pre-compaction reminders. | [Claude Code hook setup](./docs/2026-11-24-install-maintenance.md#optional-zero-token-claude-code-stop-and-precompact-hook) |
+| [`tools/ssot-backlinks.py`](./tools/ssot-backlinks.py) | Deterministic working-tree reverse-link lookup across explicitly authorized Markdown files before moving or revising an owner. | Run `python3 tools/ssot-backlinks.py --help` |
+| [`tools/link-local.py`](./tools/link-local.py) | Safely symlink local agent skill installations to one persistent SSOT-CONTEXT checkout with backup and rollback. | [Local symlink guide](./docs/2026-11-24-install-maintenance.md#link-local-installations-to-one-checkout) |
+
+The repository root also ships a [`plugin.json`](./plugin.json) manifest conforming to the Agent Plugins 1.0.0 schema ([details](./docs/2026-11-24-install-maintenance.md#agent-plugins-100-manifest)).
 
 ## Supported agents
 
-For Antigravity App, use `--agent agy` (project installs share `.agents/skills` with Codex); for DeepSeek Harness, use `--agent dsh`. The [maintenance guide](./docs/2026-11-24-install-maintenance.md#when-a-skill-appears-unavailable) covers surface locations, child-repository discovery, worktree guidance, and local symlink setup (`tools/link-local.py`).
+The installer registers paths for **70+ coding agents**, including **Claude Code**, **Codex**, **Cursor**, **Windsurf**, **Gemini CLI**, **Antigravity App** (`--agent agy`; project installs share `.agents/skills` with Codex), **GitHub Copilot**, **DeepSeek Harness** (`--agent dsh`), **OpenCode**, and **Cline**.
 
-The installer knows the installation paths for **70+ agents**, including Claude Code, Codex, Cursor, Windsurf, Gemini CLI, GitHub Copilot, DeepSeek Harness (`dsh`), OpenCode, and Cline. A known path does not prove identical behavior, so after installing, restart the agent and confirm it discovers the skills. To list every key and path:
+A registered path does not prove identical behavior across every host, so restart your agent after installation and verify that it discovers the skills. For multi-surface locations, child-repository discovery, and worktree setup, see [troubleshooting](./docs/2026-11-24-install-maintenance.md#when-a-skill-appears-unavailable). To list every supported key and path:
 
 ```bash
 set -o pipefail
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --list-agents
 ```
 
-## Update or uninstall
+## Update, sync, and uninstall
+
+To update through your agent:
 
 ```text
 Read https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/INSTALL.md and update SSOT-CONTEXT for this agent in the current project. Preserve the template language.
 ```
 
-After updating skills (or pulling a symlinked checkout), check and refresh a repository's managed instruction block, then restart the agent:
+After updating skills (or pulling a symlinked checkout), check and refresh your repository's managed instruction block, then restart the agent:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --check-block AGENTS.md
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --sync-block AGENTS.md
 ```
 
-Updating preserves symlinked skill installs, never rewrites your context documents, and never forces format-4 repositories to convert to format 5. Local checkout commands, multi-agent flags, uninstalling, interrupted-install recovery, 2.x/3.x migration, and [rename compatibility](./INSTALL.md#project-rename-compatibility) live in [the maintenance guide](./INSTALL.md#update-or-remove-an-existing-installation).
+Updating preserves symlinked installs, never rewrites your context documents, and never forces format-4 repositories to convert to format 5. Uninstalling removes only the skill bundle and preserves generated `SSOT/` docs and unrelated skills. See the [maintenance guide](./INSTALL.md#update-or-remove-an-existing-installation) for multi-agent flags, local checkouts, [interrupted-install recovery](./INSTALL.md#failed-or-interrupted-replacement), [2.x / 3.x migration](./INSTALL.md#upgrading-from-2x-or-3x-to-40), and [rename compatibility](./INSTALL.md#project-rename-compatibility) (from the former name `SSOT-SKILL`).
+
+## Honest boundaries
+
+- **No background collection or host enforcement.** Skills act only when the agent loads them and sees the input; they cannot delete copies outside their reach (Git history, backups, provider logs) or override host file permissions.
+- **Prompt-only compliance ceiling.** Prompt-only workflows cannot guarantee 100% closeout adherence on every host, nor automatically sync copied instruction blocks or Git-tracked project skills across Git worktrees — pair with `--sync-block`, global or symlinked installs, topic shards, and optional zero-token Git/Claude hooks where hard gates matter ([real-session audit](./docs/2026-11-24-real-session-stage5-audit.md)).
+- **Decision authority and restricted sources.** Handovers follow the project's decision authority while retaining prior attribution and unique rationale ([decision evidence](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)); restricted sources support metadata-only withdrawal ([source integration](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)) and file-scoped checks with `--owners` ([selected checks](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)).
+- **Needs-driven evolution, not rule hoarding.** Improvements start from recurring long-term context needs and whole-task evidence rather than accumulating rules for single mistakes ([design direction](./DESIGN.md#accepted-direction-evolve-from-context-needs)).
 
 ## Documentation
 
-- [Install guide](./INSTALL.md) and [maintenance/recovery reference](./docs/2026-11-24-install-maintenance.md): fresh setup, block sync, upgrade, removal, symlinks, pre-commit guard, and recovery.
-- [Design](./DESIGN.md): why the bundle is shaped this way and what v3 removed.
-- [Living technical paper](./paper/LIVING-PAPER.md) (Chinese with English reader guide): cross-batch narrative of why v2 collapsed, what 386 live sessions and paired trials proved, and which intuitive optimizations were falsified and withdrawn.
-- [Stage 5 real-session audit](./docs/2026-11-24-real-session-stage5-audit.md) and [long-term route review](./docs/2026-11-20-context-evolution-route.md): live consumer telemetry, current stage, and next priorities.
-- [External research roadmap](./docs/2026-11-27-external-research-absorption-roadmap.md), [Batches 2–4 & 5.24 study](./docs/2026-11-27-external-research-batches2-4-v5.24.md), and [`tools/ssot-backlinks.py`](./tools/ssot-backlinks.py): multi-model paper/OSS evaluation, 62-run empirical program, 5.24 closeout standing guard, and opt-in working-tree reverse-link lookup.
-- [Evaluation and recorded release studies](./tests/benchmark/README.md#recorded-studies-and-additional-lanes): paired native trials, cold handoffs, plain-docs controls, and evidence limits.
-- [Evolving research and creative projects](./docs/2026-11-14-evolving-research-and-creative-projects.md) (Chinese guide): practical examples for format-5 spaces.
-- [Changelog](./CHANGELOG.md), [Contributing](./CONTRIBUTING.md), [AGENTS.md](./AGENTS.md), and [Security policy](./SECURITY.md).
+| Document | What you will find |
+|---|---|
+| [Install guide](./INSTALL.md) & [maintenance reference](./docs/2026-11-24-install-maintenance.md) | Fresh setup, instruction-block sync, upgrades, removal, symlinks, zero-token hooks, and interrupted-install recovery. |
+| [Design](./DESIGN.md) | Why the bundle is shaped this way, why v2 collapsed, and what v3 removed. |
+| [Living technical paper](./paper/LIVING-PAPER.md) | Cross-batch empirical narrative (Chinese with English reader guide): what live sessions and paired trials proved, and which intuitive optimizations were falsified and withdrawn. |
+| [Memory model](./skills/ssot-preflight/references/memory-model.md), [space model](./skills/ssot-preflight/references/context-spaces.md) & [writing guide](./skills/ssot-preflight/references/writing-memory.md) | Authoritative specifications for development format 4 (`SSOT/`), general format 5, and writing for a cold reader. |
+| [Evolving research & creative spaces](./docs/2026-11-14-evolving-research-and-creative-projects.md) | Practical examples for format-5 general context spaces (Chinese guide). |
+| [Benchmarks & release studies](./tests/benchmark/README.md#recorded-studies-and-additional-lanes) | Reproducible reading and cold-handoff harness, plain-docs controls, [route review](./docs/2026-11-20-context-evolution-route.md), and [external research roadmap](./docs/2026-11-27-external-research-absorption-roadmap.md). |
+| [Contributing](./CONTRIBUTING.md), [AGENTS.md](./AGENTS.md), [Changelog](./CHANGELOG.md) & [Security](./SECURITY.md) | Protocol review rules, CI context budgets, release history, and supply-chain / security policy. |
 
 ## Star History
 
