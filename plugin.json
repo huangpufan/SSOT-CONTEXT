@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "ssot-context",
+  "version": "5.26.0",
+  "description": "Small routed context and protected human decisions for development repositories and declared general spaces.",
+  "author": {
+    "name": "huangpufan",
+    "url": "https://github.com/huangpufan"
+  },
+  "homepage": "https://github.com/huangpufan/SSOT-CONTEXT",
+  "repository": "https://github.com/huangpufan/SSOT-CONTEXT",
+  "license": "MIT",
+  "keywords": [
+    "ssot",
+    "context",
+    "memory",
+    "invariants",
+    "agent-skills"
+  ]
+}

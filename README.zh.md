@@ -93,7 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/instal
 
 已有且持续维护的文档可以继续当 owner，由入口链接。通用空间没有固定目录：入口说明目的、范围和受保护的规则，并链接已经负责各个主题的文档。同目录可以有多个空间。搭建尚未完成时，每个入口链接自己的进度记录。详见[记忆模型](./skills/ssot-preflight/references/memory-model.md)和[空间模型](./skills/ssot-preflight/references/context-spaces.md)。
 
-日常限定查询可直接依据单一获准读取的权威文档作答，已批准的单文档正文修订也可原地更新并从磁盘回读。为自动遏制长期膨胀，温层主题文档把现行生效说明放在前面，删除单次验证回执与已解决的临时条目，将被替代旧文、否决试跑与长篇原话默认无损迁入独立冷文件（`decisions/` 或 `*-history.md`；仅在通用空间固定单文件时才用末尾冷历史节），冷索引保持单行定位器，而仍在生效的旧规则继续留在活跃层。`ssot-check.py` 会自动发现结构性膨胀候选（同时豁免冷归档与冷退役分片），收尾阶段就地整理已触及的 SSOT 文件，并对未触及、外部文档或结构拆分以一行明确提议告知用户而不越权改写；不变量表长大后可拆分为 `SSOT/invariants/<topic>.md` 及冷分片 `invariants/retired.md`。如需在所有 Agent 上零模型 token 做提交前机械校验，可选用 [`tools/ssot-precommit.sh`](./tools/ssot-precommit.sh) 钩子（[配置说明](./docs/2026-11-24-install-maintenance.md#optional-zero-token-git-pre-commit-guard)）。
+日常限定查询可直接依据单一获准读取的权威文档作答，已批准的单文档正文修订也可原地更新并从磁盘回读。为自动遏制长期膨胀，温层主题文档把现行生效说明放在前面，删除单次验证回执与已解决的临时条目，将被替代旧文、否决试跑与长篇原话默认无损迁入独立冷文件（`decisions/` 或 `*-history.md`；仅在通用空间固定单文件时才用末尾冷历史节），冷索引保持单行定位器，而仍在生效的旧规则继续留在活跃层。`ssot-check.py` 会自动发现结构性膨胀候选（同时豁免冷归档与冷退役分片），收尾阶段就地整理已触及的 SSOT 文件，并对未触及、外部文档或结构拆分以一行明确提议告知用户而不越权改写；不变量表长大后可拆分为 `SSOT/invariants/<topic>.md` 及冷分片 `invariants/retired.md`。如需零模型 token 做提交前或 Claude Code 回合结束时的机械校验，可选用 [`tools/ssot-precommit.sh`](./tools/ssot-precommit.sh) Git 预提交守卫或 [`tools/ssot-claude-hook.sh`](./tools/ssot-claude-hook.sh) Claude Code `Stop`/`PreCompact` 钩子（[配置说明](./docs/2026-11-24-install-maintenance.md#optional-zero-token-git-pre-commit-guard)）。仓库根目录亦提供符合 Agent Plugins 1.0.0 规范的 [`plugin.json`](./plugin.json) 清单。
 
 ## 限度
 

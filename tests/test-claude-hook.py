@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Deterministic regression tests for tools/ssot-claude-hook.sh (zero model calls)."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+HOOK = ROOT / "tools/ssot-claude-hook.sh"
+CHECKER = ROOT / "skills/ssot-doctor/assets/scripts/ssot-check.py"
+
+
+def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+class ClaudeHookTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def make_f4_repo(self) -> Path:
+        repo = self.root / "repo"
+        (repo / "SSOT").mkdir(parents=True)
+        (repo / "docs").mkdir(parents=True)
+        (repo / "src").mkdir(parents=True)
+        (repo / "SSOT/README.md").write_text(
+            "---\n"
+            "ssot_format: 4\n"
+            "language: en\n"
+            "---\n"
+            "# Demo\n\n"
+            "Demo service.\n\n"
+            "## Map\n\n"
+            "[Spec](../docs/spec.md) owns behavior.\n\n"
+            "## Task routes\n\n"
+            "| Task | Read first |\n"
+            "| --- | --- |\n"
+            "| Behavior | [Spec](../docs/spec.md) |\n\n"
+            "## Open questions\n\n"
+            "None.\n\n"
+            "## Invariants\n\n"
+            "| ID | Kind | Rule | Explained in | Status | Source |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| INV-01 | product promise | Never charge twice | [Retries](../docs/spec.md#retries) | confirmed | User, 2026-10-01 |\n",
+            encoding="utf-8",
+        )
+        (repo / "docs/spec.md").write_text(
+            "# Spec\n\n## Retries\n\nRetries always reuse the original idempotency key.\n",
+            encoding="utf-8",
+        )
+        (repo / "src/app.py").write_text("VALUE = 1\n", encoding="utf-8")
+        git(repo, "init", "-q")
+        git(repo, "config", "user.email", "test@example.com")
+        git(repo, "config", "user.name", "Tester")
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", "init")
+        return repo
+
+    def run_hook(self, cwd: Path, mode: str = "stop", stdin_obj=None, env_extra=None):
+        env = os.environ.copy()
+        env["SSOT_CHECKER"] = str(CHECKER)
+        if env_extra:
+            env.update(env_extra)
+        stdin_text = json.dumps(stdin_obj) if stdin_obj is not None else ""
+        return subprocess.run(
+            ["bash", str(HOOK), mode],
+            cwd=cwd,
+            input=stdin_text,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def test_clean_repo_skips_with_zero(self) -> None:
+        repo = self.make_f4_repo()
+        res = self.run_hook(repo, "stop", {"stop_hook_active": False})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stderr.strip(), "")
+
+    def test_unrelated_code_edit_fast_skips_no_cochange_gate(self) -> None:
+        repo = self.make_f4_repo()
+        (repo / "src/app.py").write_text("VALUE = 2\n", encoding="utf-8")
+        res = self.run_hook(repo, "stop", {"stop_hook_active": False})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stderr.strip(), "")
+
+    def test_broken_ssot_link_blocks_with_exit_2(self) -> None:
+        repo = self.make_f4_repo()
+        readme = repo / "SSOT/README.md"
+        readme.write_text(
+            readme.read_text(encoding="utf-8") + "\nSee [Missing](../docs/nope.md).\n",
+            encoding="utf-8",
+        )
+        res = self.run_hook(repo, "stop", {"stop_hook_active": False})
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("ssot-check.py reported mechanical issues", res.stderr)
+        self.assertIn("nope.md", res.stderr)
+
+    def test_confirmed_invariant_mutation_blocks_with_exit_2(self) -> None:
+        repo = self.make_f4_repo()
+        readme = repo / "SSOT/README.md"
+        readme.write_text(
+            readme.read_text(encoding="utf-8").replace("Never charge twice", "Allow charging twice"),
+            encoding="utf-8",
+        )
+        res = self.run_hook(repo, "stop", {"stop_hook_active": False})
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("INV-01", res.stderr)
+
+    def test_stop_hook_active_prevents_infinite_loop(self) -> None:
+        repo = self.make_f4_repo()
+        readme = repo / "SSOT/README.md"
+        readme.write_text(
+            readme.read_text(encoding="utf-8") + "\nSee [Broken](../docs/missing.md).\n",
+            encoding="utf-8",
+        )
+        res = self.run_hook(repo, "stop", {"stop_hook_active": True})
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_deleted_linked_doc_triggers_checker_and_blocks(self) -> None:
+        repo = self.make_f4_repo()
+        (repo / "docs/spec.md").unlink()
+        res = self.run_hook(repo, "stop", {"stop_hook_active": False})
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("spec.md", res.stderr)
+
+    def test_pre_compact_silent_when_clean_and_reminds_when_dirty(self) -> None:
+        repo = self.make_f4_repo()
+        clean = self.run_hook(repo, "pre-compact")
+        self.assertEqual(clean.returncode, 0)
+        self.assertEqual(clean.stderr.strip(), "")
+
+        (repo / "docs/spec.md").write_text("# Spec\n\n## Retries\n\nUpdated.\n", encoding="utf-8")
+        dirty = self.run_hook(repo, "pre-compact")
+        self.assertEqual(dirty.returncode, 0)
+        self.assertIn("pre-compact reminder", dirty.stderr)
+        self.assertIn("docs/spec.md", dirty.stderr)
+
+    def test_gitless_format5_space_checks_and_blocks_on_broken_link(self) -> None:
+        space = self.root / "space"
+        space.mkdir()
+        (space / "notes.md").write_text("# Notes\n\nValid.\n", encoding="utf-8")
+        (space / "CONTEXT.md").write_text(
+            "---\nssot_format: 5\nlanguage: en\n---\n# Space\n\nSee [Notes](notes.md).\n",
+            encoding="utf-8",
+        )
+        ok = self.run_hook(space, "stop", {"stop_hook_active": False}, {"SSOT_DIR": "CONTEXT.md"})
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+
+        (space / "CONTEXT.md").write_text(
+            "---\nssot_format: 5\nlanguage: en\n---\n# Space\n\nSee [Missing](gone.md).\n",
+            encoding="utf-8",
+        )
+        bad = self.run_hook(space, "stop", {"stop_hook_active": False}, {"SSOT_DIR": "CONTEXT.md"})
+        self.assertEqual(bad.returncode, 2, bad.stderr)
+        self.assertIn("gone.md", bad.stderr)
+
+    def test_outside_ssot_dir_does_not_escape(self) -> None:
+        repo = self.make_f4_repo()
+        res = self.run_hook(repo, "stop", {"stop_hook_active": False}, {"SSOT_DIR": "../outside"})
+        self.assertEqual(res.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

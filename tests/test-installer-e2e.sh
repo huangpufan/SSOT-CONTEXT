@@ -1658,5 +1658,56 @@ else
   fail "scenario45: unexpected subdirectory warning at Git root (rc=$S45_ROOT_RC, out=$S45_ROOT_OUT)"
 fi
 
+# Scenario 46: Target skill identity guard refuses to overwrite an unrelated non-empty directory
+# occupying an ssot-* slot, while still allowing an empty placeholder directory.
+SCENARIO46="$WORK_ROOT/scenario46"
+mkdir -p "$SCENARIO46/proj/.agents/skills/ssot-preflight" "$SCENARIO46/userhome"
+cat > "$SCENARIO46/proj/.agents/skills/ssot-preflight/SKILL.md" <<'EOF'
+---
+name: some-other-skill
+description: Unrelated third-party skill occupying the same folder name.
+---
+# Unrelated
+EOF
+S46_OUT="$(HOME="$SCENARIO46/userhome" SOURCE_DIR="$PROJECT_ROOT" \
+  bash -c "cd '$SCENARIO46/proj' && bash '$INSTALLER' --quickstart --agent codex --scope project --lang en" 2>&1)"
+S46_RC=$?
+if [[ $S46_RC -ne 0 ]] &&
+   grep -q 'refusing to replace unrelated non-empty directory' <<< "$S46_OUT" &&
+   grep -q 'name: some-other-skill' "$SCENARIO46/proj/.agents/skills/ssot-preflight/SKILL.md"; then
+  pass "scenario46: target skill identity guard refuses to overwrite unrelated non-empty skill directory"
+else
+  fail "scenario46: expected refusal on unrelated skill directory (rc=$S46_RC, out=$S46_OUT)"
+fi
+rm -rf "$SCENARIO46/proj/.agents/skills/ssot-preflight"
+mkdir -p "$SCENARIO46/proj/.agents/skills/ssot-preflight"
+S46_EMPTY_OUT="$(HOME="$SCENARIO46/userhome" SOURCE_DIR="$PROJECT_ROOT" \
+  bash -c "cd '$SCENARIO46/proj' && bash '$INSTALLER' --quickstart --agent codex --scope project --lang en" 2>&1)"
+S46_EMPTY_RC=$?
+if [[ $S46_EMPTY_RC -eq 0 ]] &&
+   grep -q 'name: ssot-preflight' "$SCENARIO46/proj/.agents/skills/ssot-preflight/SKILL.md"; then
+  pass "scenario46: empty placeholder skill directory is still replaced cleanly"
+else
+  fail "scenario46: empty placeholder directory install failed (rc=$S46_EMPTY_RC, out=$S46_EMPTY_OUT)"
+fi
+
+# Scenario 47: Installing when another agent/scope already holds SSOT-CONTEXT emits a read-only
+# duplicate discovery warning without touching the other copy.
+SCENARIO47="$WORK_ROOT/scenario47"
+mkdir -p "$SCENARIO47/proj" "$SCENARIO47/userhome"
+HOME="$SCENARIO47/userhome" SOURCE_DIR="$PROJECT_ROOT" \
+  bash -c "cd '$SCENARIO47/proj' && bash '$INSTALLER' --quickstart --agent claude-code --scope global --lang en" >/dev/null 2>&1
+S47_OUT="$(HOME="$SCENARIO47/userhome" SOURCE_DIR="$PROJECT_ROOT" \
+  bash -c "cd '$SCENARIO47/proj' && bash '$INSTALLER' --quickstart --agent codex --scope project --lang en" 2>&1)"
+S47_RC=$?
+if [[ $S47_RC -eq 0 ]] &&
+   grep -q 'another SSOT-CONTEXT installation already exists' <<< "$S47_OUT" &&
+   grep -q '.claude/skills' <<< "$S47_OUT" &&
+   [[ -f "$SCENARIO47/userhome/.claude/skills/ssot-preflight/SKILL.md" ]]; then
+  pass "scenario47: cross-scope/cross-agent duplicate install warns read-only and preserves existing copy"
+else
+  fail "scenario47: expected duplicate installation warning (rc=$S47_RC, out=$S47_OUT)"
+fi
+
 echo "=== RESULT: pass=$PASS fail=$FAIL ==="
 [[ $FAIL -eq 0 ]] && exit 0 || exit 1

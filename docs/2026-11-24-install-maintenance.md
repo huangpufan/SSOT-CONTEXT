@@ -123,6 +123,23 @@ ln -sf /path/to/SSOT-CONTEXT/tools/ssot-precommit.sh "$(git rev-parse --git-comm
 
 When staged changes stay outside `SSOT/`, `.md`/`.mdc` files, `.cursorrules`, `.windsurfrules`, and file deletions/renames/typechanges, the hook exits in a few milliseconds without starting Python. When any of those paths or transitions are staged, it locates the installed `ssot-check.py` (or `SSOT_CHECKER`) and runs `ssot-check.py SSOT --since HEAD` against a targeted staged-index snapshot whenever the working tree diverges from the index or untracked non-ignored files exist, blocking unauthorized confirmed-invariant edits and broken links without being fooled by unstaged edits. Set `SSOT_PRECOMMIT_STRICT=1` to fail when no checker or `python3` is found, `SSOT_PRECOMMIT_ALWAYS=1` to run on every commit regardless of staged paths, or `SSOT_DIR=<path>` for a custom entry.
 
+## Optional zero-token Claude Code Stop and PreCompact hook
+
+For Claude Code repositories that want deterministic mechanical checks before a turn ends (without waiting for `git commit` and without adding model-read protocol text), wire the opt-in [`tools/ssot-claude-hook.sh`](../tools/ssot-claude-hook.sh) script in `.claude/settings.json` (`Stop` and optional `PreCompact` hooks). In `stop` mode, it checks `stop_hook_active` from Claude Code's stdin JSON first to prevent retry loops, skips immediately when edits stay outside `SSOT/`, Markdown files, and deletions/renames (never imposing a code-doc co-change gate), and otherwise runs `ssot-check.py`—exiting with code `2` and stderr feedback only on mechanical errors such as broken links, malformed registers, or unauthorized `confirmed` invariant edits. In `pre-compact` mode, it stays strictly read-only (always exit `0`) and prints a short reminder of the active entry and dirty context files before compaction.
+
+```json
+{
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "bash /path/to/SSOT-CONTEXT/tools/ssot-claude-hook.sh stop" }] }],
+    "PreCompact": [{ "hooks": [{ "type": "command", "command": "bash /path/to/SSOT-CONTEXT/tools/ssot-claude-hook.sh pre-compact" }] }]
+  }
+}
+```
+
+## Agent Plugins 1.0.0 manifest
+
+The repository root ships [`plugin.json`](../plugin.json) following the vendor-neutral Agent Plugins 1.0.0 closed schema (`https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`) so compatible hosts can recognize the package metadata alongside `skills/`. Keep `plugin.json` `version` synchronized with `VERSION` (`tests/test-bundle-shape.sh` enforces this in CI). Standard installations continue to use `install.sh`, which also verifies target skill-directory ownership (`SKILL.md` `name:` match) before replacing existing non-empty slots and emits a read-only warning if another agent or scope already holds a separate SSOT-CONTEXT copy.
+
 ## Project rename compatibility
 
 SSOT-CONTEXT was previously named SSOT-SKILL. Fresh installations copy only the four core lifecycle skills (`ssot-preflight`, `ssot-bootstrap`, `ssot-closeout`, `ssot-doctor`) to keep the always-loaded skill catalog small; pass `--with-legacy-shims` if legacy prompts invoke `$ssot-audit` or `$ssot-skill`, and `--upgrade` (as well as `tools/link-local.py` and `--ref v2-final`) preserves existing compatibility shims automatically while `--uninstall` cleans all six slots. `SSOT_CONTEXT_REPO_URL` overrides the installer source; the legacy `SSOT_SKILL_REPO_URL` remains a fallback, and the new variable takes precedence when both are set. Installer lock, staging and companion ownership names retain their legacy spelling so upgrades still detect interrupted transactions and remove only companions they own. Development memory keeps `SSOT/`; a general space can retain its explicitly wired entry and current owners.

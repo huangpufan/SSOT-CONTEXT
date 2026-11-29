@@ -1908,6 +1908,79 @@ is_dangling_ssot_skill_link() {
   [[ "$link_dest" == */skills/"$skill" || "$link_dest" == "skills/$skill" ]]
 }
 
+# Verify an existing skill directory either is empty or belongs to the named SSOT skill
+# (prevents silently overwriting an unrelated third-party skill or non-empty folder).
+skill_dir_is_owned() {
+  local dir="$1" expected="$2"
+  [[ -d "$dir" ]] || return 1
+  if [[ -f "$dir/SKILL.md" ]]; then
+    awk -v expected="$expected" '
+      NR == 1 {
+        sub(/\r$/, "")
+        if ($0 != "---") { no_fm = 1; exit 0 }
+        in_fm = 1
+        next
+      }
+      in_fm {
+        sub(/\r$/, "")
+        if ($0 == "---") exit (has_name ? (ok ? 0 : 1) : 0)
+        if ($0 ~ /^[ \t]*name:[ \t]*/) {
+          has_name = 1
+          val = $0
+          sub(/^[ \t]*name:[ \t]*/, "", val)
+          gsub(/^["'\'']|["'\'']$/, "", val)
+          sub(/[ \t]+$/, "", val)
+          if (val == expected) ok = 1
+        }
+      }
+      END {
+        if (no_fm) exit 0
+        if (has_name && !ok) exit 1
+        exit 0
+      }
+    ' "$dir/SKILL.md"
+    return $?
+  fi
+  # Allow replacing an empty directory; refuse non-empty directories without SKILL.md.
+  local -a entries=()
+  shopt -s dotglob nullglob
+  entries=("$dir"/*)
+  shopt -u dotglob nullglob
+  [[ ${#entries[@]} -eq 0 ]]
+}
+
+# Warn (read-only) if another agent/scope location already holds a distinct SSOT-CONTEXT
+# installation that could cause duplicate skill discovery or version shadowing.
+warn_duplicate_installations() {
+  local -a installed_canons=("$@")
+  local -A skip_canon=()
+  local c source_skills=""
+  for c in "${installed_canons[@]+"${installed_canons[@]}"}"; do
+    [[ -n "$c" ]] && skip_canon["$c"]=1
+  done
+  if [[ -n "${SOURCE_DIR:-}" && -d "$SOURCE_DIR/skills" ]]; then
+    source_skills="$(canonicalize_target_path "$SOURCE_DIR/skills")"
+    skip_canon["$source_skills"]=1
+  fi
+  local -A warned_canon=()
+  local other_scope other_agent other_base other_canon other_ver
+  for other_scope in project global; do
+    for other_agent in "${ALL_AGENTS[@]}"; do
+      other_base="$(agent_base_for "$other_agent" "$other_scope")"
+      [[ -n "$other_base" ]] || continue
+      [[ "$other_scope" != "project" ]] || other_base="$PWD/$other_base"
+      [[ -d "$other_base" ]] || continue
+      bundle_location_exists "$other_base" || continue
+      other_canon="$(canonicalize_target_path "$other_base")"
+      [[ -z "${skip_canon[$other_canon]+x}" && -z "${warned_canon[$other_canon]+x}" ]] || continue
+      warned_canon["$other_canon"]=1
+      other_ver="$(skill_protocol_version "$other_base/$PRIMARY_SKILL/SKILL.md")"
+      [[ -n "$other_ver" ]] && other_ver=" (v${other_ver})"
+      warn "another SSOT-CONTEXT installation already exists at ${other_base}${other_ver}; duplicate copies can shadow updates or trigger double skill discovery (remove unused copies with --uninstall or unify with tools/link-local.py)"
+    done
+  done
+}
+
 copy_bundle() {
   local base="$1"
   local lang="$2"
@@ -1959,9 +2032,13 @@ copy_bundle() {
   lock_install_stage
   guard_bundle_root_files "$INSTALL_BASE"
   for skill in "${install_skills[@]}"; do
-    if [[ -e "$INSTALL_BASE/$skill" || -L "$INSTALL_BASE/$skill" ]] && [[ ! -d "$INSTALL_BASE/$skill" ]]; then
-      if ! is_dangling_ssot_skill_link "$INSTALL_BASE/$skill" "$skill"; then
-        die "refusing to replace non-directory skill path: $INSTALL_BASE/$skill"
+    if [[ -e "$INSTALL_BASE/$skill" || -L "$INSTALL_BASE/$skill" ]]; then
+      if [[ ! -d "$INSTALL_BASE/$skill" ]]; then
+        if ! is_dangling_ssot_skill_link "$INSTALL_BASE/$skill" "$skill"; then
+          die "refusing to replace non-directory skill path: $INSTALL_BASE/$skill"
+        fi
+      elif [[ ! -L "$INSTALL_BASE/$skill" ]] && ! skill_dir_is_owned "$INSTALL_BASE/$skill" "$skill"; then
+        die "refusing to replace unrelated non-empty directory at $INSTALL_BASE/$skill (expected SKILL.md with name: $skill)"
       fi
     fi
   done
@@ -2494,9 +2571,11 @@ run_install() {
   ensure_source
   echo ""
 
+  local -a installed_canons=()
   for entry in "${targets[@]}"; do
     IFS='|' read -r label base <<< "$entry"
     install_to "$label" "$base" "$lang"
+    installed_canons+=("$(canonicalize_target_path "$base")")
   done
 
   echo ""
@@ -2510,6 +2589,7 @@ run_install() {
     echo -e "  ${DIM}  $(t ALSO_GLOBAL_HINT)${NC}"
   fi
   echo -e "  ${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+  warn_duplicate_installations "${installed_canons[@]+"${installed_canons[@]}"}"
   if [[ "$scope" == "project" ]] && command -v git >/dev/null 2>&1; then
     local git_top="" top_phys="" pwd_phys=""
     git_top="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE \

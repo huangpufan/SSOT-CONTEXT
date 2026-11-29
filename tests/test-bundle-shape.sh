@@ -24,6 +24,36 @@ else
   fail "VERSION='$VERSION_CONTENT' != ssot-preflight protocol_version='$PREFLIGHT_VERSION'"
 fi
 
+# 1b. Root plugin.json complies with Agent Plugins 1.0.0 closed schema and matches VERSION.
+if python3 -B - "$PROJECT_ROOT/plugin.json" "$VERSION_CONTENT" <<'PY'
+import json, pathlib, re, sys
+
+path = pathlib.Path(sys.argv[1])
+ver = sys.argv[2]
+if not path.is_file():
+    sys.exit("missing plugin.json")
+data = json.loads(path.read_text(encoding="utf-8"))
+if not isinstance(data, dict):
+    sys.exit("plugin.json root must be an object")
+allowed = {"$schema", "name", "version", "description", "author", "homepage", "repository", "license", "keywords", "extensions"}
+extra = sorted(set(data) - allowed)
+if extra:
+    sys.exit(f"unexpected top-level fields in closed Agent Plugins 1.0.0 schema: {extra}")
+if data.get("$schema") != "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json":
+    sys.exit(f"unexpected $schema: {data.get('$schema')!r}")
+name = data.get("name", "")
+if not isinstance(name, str) or not re.match(r"^[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?$", name) or "--" in name or ".." in name:
+    sys.exit(f"invalid plugin name: {name!r}")
+expected_ver = f"{ver}.0" if ver.count(".") == 1 else ver
+if data.get("version") != expected_ver:
+    sys.exit(f"plugin.json version {data.get('version')!r} != expected {expected_ver!r}")
+PY
+then
+  pass "plugin.json matches Agent Plugins 1.0.0 closed schema and VERSION ($VERSION_CONTENT)"
+else
+  fail "plugin.json failed Agent Plugins 1.0.0 schema or VERSION parity check"
+fi
+
 # 2. Every skill has valid YAML frontmatter (name matches its directory, description >= 40 chars
 # supporting single-line and multiline block scalars), a non-empty body, and valid openai.yaml
 # metadata with display_name, short_description, and default_prompt naming $<skill>.

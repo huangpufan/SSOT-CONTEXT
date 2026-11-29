@@ -942,11 +942,11 @@ def _run_one_turn(
             reasoning=plan["reasoning"],
         )
     home = run_dir / "codex-home"
-    sandbox = bench_run.isolated_command(repo, bundle, home)
     local_bin = str(Path.home() / ".local/bin")
     prev_path = os.environ.get("PATH", "")
     if local_bin not in prev_path.split(":"):
         os.environ["PATH"] = f"{local_bin}:{prev_path}" if prev_path else local_bin
+    sandbox = bench_run.isolated_command(repo, bundle, home)
     return T.execute_turn(
         root, run_dir, repo, prompt, turn, cap,
         sandbox_command=sandbox, codex_home=home, model=plan["model"],
