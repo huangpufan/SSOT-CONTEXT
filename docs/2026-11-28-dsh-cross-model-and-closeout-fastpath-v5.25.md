@@ -1,6 +1,6 @@
 # 跨宿主实证与 `5.25` 收尾快路径结构化：`dsh`（`deepseek-v4.1-flash`）+ `codex`（`gpt-6.1-terra`）双模型对照研究
 
-2026 年 11 月 28 日，我们落地了可复用的跨宿主冻结配对运行器 [`tests/benchmark/paired_runner.py`](../tests/benchmark/paired_runner.py) 与隔离 [`dsh_transport.py`](../tests/benchmark/dsh_transport.py)，在 `dsh`（`deepseek-v4.1-flash medium`）上执行了 4+1 跨模型基线探针，定位出一条此前单模型测试未暴露的跨模型成本放大机制，并在 **`dsh`（`deepseek-v4.1-flash medium`）与 `codex`（`gpt-6.1-terra medium`）双宿主**上完成了 8 对 20 次冻结反向平衡配对验证，据此采纳协议 **`5.25`**（[`skills/ssot-closeout/SKILL.md`](../skills/ssot-closeout/SKILL.md) 净减 **`-4` 词**、`+0 B` 常驻面、零额外文件跳转），同时在 [`install.sh`](../install.sh) 补齐 Monorepo 子目录 `--scope project` 非阻塞警告。[脱敏机器回执](../tests/benchmark/results/2026-11-28-dsh-cross-model-and-v5.25.json) · [活论文总账](../paper/LIVING-PAPER.md#7-诚实边界与还没答完的问题)
+2026 年 11 月 28 日，我们落地了可复用的跨宿主冻结配对运行器 [`tests/benchmark/paired_runner.py`](../tests/benchmark/paired_runner.py) 与隔离 [`dsh_transport.py`](../tests/benchmark/dsh_transport.py)，在 `dsh`（`deepseek-v4.1-flash medium`）上执行了 4+1 跨模型基线探针，定位出一条此前单模型测试未暴露的跨模型成本放大机制，并在 **`dsh`（`deepseek-v4.1-flash medium`）与 `codex`（`gpt-6.1-terra medium`）双宿主**上完成了 8 对 20 次冻结反向平衡配对验证，据此采纳协议 **`5.25`**（[`skills/ssot-closeout/SKILL.md`](../skills/ssot-closeout/SKILL.md) 净减 **`-4` 词**、`+0 B` 常驻面、零额外文件跳转），同时在 [`install.sh`](../install.sh) 补齐 Monorepo 子目录 `--scope project` 非阻塞警告。[脱敏机器回执](../tests/benchmark/results/2026-11-28-dsh-cross-model-and-v5.25.json) · [活论文总账](../paper/LIVING-PAPER.md#82-必须留在台面上的四条诚实边界)
 
 ## 立题主张卡（Living Paper Step 0）
 
