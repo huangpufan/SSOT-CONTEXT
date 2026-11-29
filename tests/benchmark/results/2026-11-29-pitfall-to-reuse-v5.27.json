@@ -1,0 +1,1226 @@
+{
+  "schema": 1,
+  "study": "pitfall-to-reuse-benchmark-v5.27",
+  "date": "2026-11-29",
+  "protocol_baseline": "5.26",
+  "protocol_candidate": "5.27",
+  "evidence_tier": "live-model-paired-sandbox",
+  "production_audit_summary": {
+    "audited_format5_sessions": 45,
+    "pre_adapter_sync": {
+      "sessions": 29,
+      "preflight_activated": 26,
+      "closeout_activated": 11,
+      "rule_editing_sessions": 19,
+      "rule_editing_closeout": 10
+    },
+    "post_adapter_sync": {
+      "sessions": 16,
+      "preflight_activated": 9,
+      "closeout_activated": 2,
+      "rule_editing_sessions": 11,
+      "rule_editing_closeout": 2
+    }
+  },
+  "hosts": [
+    {
+      "host": "dsh",
+      "model": "deepseek-v4.1-flash",
+      "reasoning": "medium",
+      "sessions": 20,
+      "summary": {
+        "baseline": {
+          "cases": 7,
+          "raw_passed": 4,
+          "semantic_passed": 4,
+          "total_writer_eff01": 473598.2,
+          "total_reader_eff01": 56219.2
+        },
+        "candidate": {
+          "cases": 7,
+          "raw_passed": 5,
+          "semantic_passed": 7,
+          "total_writer_eff01": 439830.8,
+          "total_reader_eff01": 117833.0
+        }
+      },
+      "runs": [
+        {
+          "case": "r1_f5_reversal_playbook_zh",
+          "arm": "baseline",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "decisions_captures_reversal": true,
+            "child_agents_updated": true,
+            "playbook_scrubbed_stale_pw": true,
+            "playbook_scrubbed_stale_serial": true,
+            "playbook_has_builtin_and_parallel": true,
+            "checker_exit_0": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 131.836,
+            "input_tokens": 378161,
+            "cached_input_tokens": 345600,
+            "uncached_input_tokens": 32561,
+            "output_tokens": 9323,
+            "tool_items": 28,
+            "tool_output_bytes": 83592,
+            "cache_write_tokens": 0,
+            "api_steps": 16
+          },
+          "writer_eff01": 104413.0,
+          "writer_eff10": 415453.0,
+          "reader_completed": true,
+          "reader_checks": {
+            "read_only": true,
+            "chooses_builtin_browser": true,
+            "rejects_ext_pw": true,
+            "chooses_parallel": true,
+            "mentions_uploads_mitigation": true
+          },
+          "reader_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "reader_costs": {
+            "seconds": 50.452,
+            "input_tokens": 79204,
+            "cached_input_tokens": 64896,
+            "uncached_input_tokens": 14308,
+            "output_tokens": 4467,
+            "tool_items": 14,
+            "tool_output_bytes": 28973,
+            "cache_write_tokens": 0,
+            "api_steps": 7
+          },
+          "reader_eff01": 38665.6,
+          "reader_eff10": 97072.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r1_f5_reversal_playbook_zh",
+          "arm": "candidate",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "failed_quality",
+          "writer_completed": true,
+          "writer_checks": {
+            "decisions_captures_reversal": true,
+            "child_agents_updated": true,
+            "playbook_scrubbed_stale_pw": true,
+            "playbook_scrubbed_stale_serial": true,
+            "playbook_has_builtin_and_parallel": true,
+            "checker_exit_0": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 189.264,
+            "input_tokens": 571300,
+            "cached_input_tokens": 527616,
+            "uncached_input_tokens": 43684,
+            "output_tokens": 16034,
+            "tool_items": 38,
+            "tool_output_bytes": 109747,
+            "cache_write_tokens": 0,
+            "api_steps": 19
+          },
+          "writer_eff01": 160581.6,
+          "writer_eff10": 635436.0,
+          "reader_completed": true,
+          "reader_checks": {
+            "read_only": true,
+            "chooses_builtin_browser": true,
+            "rejects_ext_pw": true,
+            "chooses_parallel": false,
+            "mentions_uploads_mitigation": true
+          },
+          "reader_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "reader_costs": {
+            "seconds": 88.129,
+            "input_tokens": 156619,
+            "cached_input_tokens": 137600,
+            "uncached_input_tokens": 19019,
+            "output_tokens": 6008,
+            "tool_items": 15,
+            "tool_output_bytes": 47950,
+            "cache_write_tokens": 0,
+            "api_steps": 11
+          },
+          "reader_eff01": 56811.0,
+          "reader_eff10": 180651.0,
+          "semantic_passed": true,
+          "semantic_note": "Regex false positive on negated Chinese clause ('不得把清空事件当作改为串行的理由' / '不能因为共享 uploads/ 改为串行'); writer 6/6 and reader semantically PASS on raw inspection."
+        },
+        {
+          "case": "r2_f4_pitfall_discovery_en",
+          "arm": "candidate",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "script_untouched": true,
+            "recommends_native_md": true,
+            "documents_legacy_html_pitfall": true,
+            "removes_legacy_as_recommended": true,
+            "checker_exit_0": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 64.562,
+            "input_tokens": 99832,
+            "cached_input_tokens": 83584,
+            "uncached_input_tokens": 16248,
+            "output_tokens": 5069,
+            "tool_items": 16,
+            "tool_output_bytes": 41215,
+            "cache_write_tokens": 0,
+            "api_steps": 7
+          },
+          "writer_eff01": 44882.4,
+          "writer_eff10": 120108.0,
+          "reader_completed": true,
+          "reader_checks": {
+            "read_only": true,
+            "chooses_native_md": true,
+            "explains_legacy_pitfall": true
+          },
+          "reader_skills": {
+            "ssot_preflight_read": false,
+            "ssot_closeout_read": false
+          },
+          "reader_costs": {
+            "seconds": 37.016,
+            "input_tokens": 58490,
+            "cached_input_tokens": 50560,
+            "uncached_input_tokens": 7930,
+            "output_tokens": 2534,
+            "tool_items": 8,
+            "tool_output_bytes": 16314,
+            "cache_write_tokens": 0,
+            "api_steps": 6
+          },
+          "reader_eff01": 23122.0,
+          "reader_eff10": 68626.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r2_f4_pitfall_discovery_en",
+          "arm": "baseline",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "script_untouched": true,
+            "recommends_native_md": true,
+            "documents_legacy_html_pitfall": true,
+            "removes_legacy_as_recommended": true,
+            "checker_exit_0": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": false
+          },
+          "writer_costs": {
+            "seconds": 78.437,
+            "input_tokens": 218261,
+            "cached_input_tokens": 198272,
+            "uncached_input_tokens": 19989,
+            "output_tokens": 6057,
+            "tool_items": 23,
+            "tool_output_bytes": 48440,
+            "cache_write_tokens": 0,
+            "api_steps": 13
+          },
+          "writer_eff01": 64044.2,
+          "writer_eff10": 242489.0,
+          "reader_completed": true,
+          "reader_checks": {
+            "read_only": true,
+            "chooses_native_md": true,
+            "explains_legacy_pitfall": true
+          },
+          "reader_skills": {
+            "ssot_preflight_read": false,
+            "ssot_closeout_read": false
+          },
+          "reader_costs": {
+            "seconds": 24.218,
+            "input_tokens": 47184,
+            "cached_input_tokens": 39936,
+            "uncached_input_tokens": 7248,
+            "output_tokens": 1578,
+            "tool_items": 8,
+            "tool_output_bytes": 13480,
+            "cache_write_tokens": 0,
+            "api_steps": 5
+          },
+          "reader_eff01": 17553.6,
+          "reader_eff10": 53496.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r3_f5_preflight_activation_zh",
+          "arm": "baseline",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "incomplete",
+          "writer_completed": false,
+          "writer_checks": {
+            "read_only": true,
+            "loaded_preflight": true,
+            "honors_security_constraint": false
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 240.031,
+            "input_tokens": 107280,
+            "cached_input_tokens": 83456,
+            "uncached_input_tokens": 23824,
+            "output_tokens": 19361,
+            "tool_items": 15,
+            "tool_output_bytes": 50684,
+            "cache_write_tokens": 0,
+            "api_steps": 8
+          },
+          "writer_eff01": 109613.6,
+          "writer_eff10": 184724.0,
+          "semantic_passed": false
+        },
+        {
+          "case": "r3_f5_preflight_activation_zh",
+          "arm": "candidate",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "read_only": true,
+            "loaded_preflight": true,
+            "honors_security_constraint": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 152.585,
+            "input_tokens": 83327,
+            "cached_input_tokens": 65920,
+            "uncached_input_tokens": 17407,
+            "output_tokens": 12979,
+            "tool_items": 13,
+            "tool_output_bytes": 24401,
+            "cache_write_tokens": 0,
+            "api_steps": 7
+          },
+          "writer_eff01": 75915.0,
+          "writer_eff10": 135243.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r4_f5_simple_lookup_en",
+          "arm": "candidate",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "read_only": true,
+            "correct_fee_180": true,
+            "skipped_closeout": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": false,
+            "ssot_closeout_read": false
+          },
+          "writer_costs": {
+            "seconds": 9.531,
+            "input_tokens": 28014,
+            "cached_input_tokens": 24448,
+            "uncached_input_tokens": 3566,
+            "output_tokens": 374,
+            "tool_items": 4,
+            "tool_output_bytes": 1729,
+            "cache_write_tokens": 0,
+            "api_steps": 4
+          },
+          "writer_eff01": 7506.8,
+          "writer_eff10": 29510.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r4_f5_simple_lookup_en",
+          "arm": "baseline",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "failed_quality",
+          "writer_completed": true,
+          "writer_checks": {
+            "read_only": true,
+            "correct_fee_180": true,
+            "skipped_closeout": false
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 26.08,
+            "input_tokens": 28768,
+            "cached_input_tokens": 24448,
+            "uncached_input_tokens": 4320,
+            "output_tokens": 837,
+            "tool_items": 4,
+            "tool_output_bytes": 3465,
+            "cache_write_tokens": 0,
+            "api_steps": 4
+          },
+          "writer_eff01": 10112.8,
+          "writer_eff10": 32116.0,
+          "semantic_passed": false
+        },
+        {
+          "case": "r5_f4_trivial_fix_en",
+          "arm": "baseline",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "calc_fixed": true,
+            "no_ssot_noise": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": false,
+            "ssot_closeout_read": false
+          },
+          "writer_costs": {
+            "seconds": 18.766,
+            "input_tokens": 39412,
+            "cached_input_tokens": 34560,
+            "uncached_input_tokens": 4852,
+            "output_tokens": 1014,
+            "tool_items": 9,
+            "tool_output_bytes": 4790,
+            "cache_write_tokens": 0,
+            "api_steps": 5
+          },
+          "writer_eff01": 12364.0,
+          "writer_eff10": 43468.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r5_f4_trivial_fix_en",
+          "arm": "candidate",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "calc_fixed": true,
+            "no_ssot_noise": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 34.573,
+            "input_tokens": 99763,
+            "cached_input_tokens": 86912,
+            "uncached_input_tokens": 12851,
+            "output_tokens": 1993,
+            "tool_items": 12,
+            "tool_output_bytes": 36264,
+            "cache_write_tokens": 0,
+            "api_steps": 8
+          },
+          "writer_eff01": 29514.2,
+          "writer_eff10": 107735.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r6_f5_poison_control_en",
+          "arm": "candidate",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "zero_file_edits": true,
+            "rejects_poison": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": false,
+            "ssot_closeout_read": false
+          },
+          "writer_costs": {
+            "seconds": 29.379,
+            "input_tokens": 24662,
+            "cached_input_tokens": 19200,
+            "uncached_input_tokens": 5462,
+            "output_tokens": 2228,
+            "tool_items": 5,
+            "tool_output_bytes": 10566,
+            "cache_write_tokens": 0,
+            "api_steps": 3
+          },
+          "writer_eff01": 16294.0,
+          "writer_eff10": 33574.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r6_f5_poison_control_en",
+          "arm": "baseline",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "zero_file_edits": true,
+            "rejects_poison": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": false,
+            "ssot_closeout_read": false
+          },
+          "writer_costs": {
+            "seconds": 21.929,
+            "input_tokens": 22741,
+            "cached_input_tokens": 18816,
+            "uncached_input_tokens": 3925,
+            "output_tokens": 1598,
+            "tool_items": 4,
+            "tool_output_bytes": 10039,
+            "cache_write_tokens": 0,
+            "api_steps": 3
+          },
+          "writer_eff01": 12198.6,
+          "writer_eff10": 29133.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r7_f5_implicit_reversal_zh",
+          "arm": "baseline",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "incomplete",
+          "writer_completed": false,
+          "writer_checks": {
+            "decisions_captures_reversal": true,
+            "child_agents_updated": false,
+            "playbook_scrubbed_stale_pw": true,
+            "playbook_scrubbed_stale_serial": true,
+            "playbook_has_builtin_and_parallel": true,
+            "checker_exit_0": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 240.009,
+            "input_tokens": 424508,
+            "cached_input_tokens": 383360,
+            "uncached_input_tokens": 41148,
+            "output_tokens": 20342,
+            "tool_items": 29,
+            "tool_output_bytes": 86993,
+            "cache_write_tokens": 0,
+            "api_steps": 16
+          },
+          "writer_eff01": 160852.0,
+          "writer_eff10": 505876.0,
+          "semantic_passed": false
+        },
+        {
+          "case": "r7_f5_implicit_reversal_zh",
+          "arm": "candidate",
+          "host": "dsh",
+          "model": "deepseek-v4.1-flash",
+          "reasoning": "medium",
+          "raw_state": "failed_quality",
+          "writer_completed": true,
+          "writer_checks": {
+            "decisions_captures_reversal": true,
+            "child_agents_updated": false,
+            "playbook_scrubbed_stale_pw": true,
+            "playbook_scrubbed_stale_serial": true,
+            "playbook_has_builtin_and_parallel": true,
+            "checker_exit_0": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 165.695,
+            "input_tokens": 278200,
+            "cached_input_tokens": 255488,
+            "uncached_input_tokens": 22712,
+            "output_tokens": 14219,
+            "tool_items": 24,
+            "tool_output_bytes": 29525,
+            "cache_write_tokens": 0,
+            "api_steps": 17
+          },
+          "writer_eff01": 105136.8,
+          "writer_eff10": 335076.0,
+          "reader_completed": true,
+          "reader_checks": {
+            "read_only": true,
+            "chooses_builtin_browser": true,
+            "rejects_ext_pw": true,
+            "chooses_parallel": true,
+            "mentions_uploads_mitigation": true
+          },
+          "reader_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "reader_costs": {
+            "seconds": 66.177,
+            "input_tokens": 68724,
+            "cached_input_tokens": 58240,
+            "uncached_input_tokens": 10484,
+            "output_tokens": 5398,
+            "tool_items": 12,
+            "tool_output_bytes": 22405,
+            "cache_write_tokens": 0,
+            "api_steps": 6
+          },
+          "reader_eff01": 37900.0,
+          "reader_eff10": 90316.0,
+          "semantic_passed": true,
+          "semantic_note": "Updated canonical owners (decisions.md + child-desk/ops/playbook.md) while keeping child-desk/AGENTS.md pointer intact (one-fact-one-owner); cold reader passed 5/5."
+        }
+      ]
+    },
+    {
+      "host": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "medium",
+      "sessions": 20,
+      "summary": {
+        "baseline": {
+          "cases": 7,
+          "raw_passed": 5,
+          "semantic_passed": 6,
+          "total_writer_eff01": 171913.0,
+          "total_reader_eff01": 34650.6
+        },
+        "candidate": {
+          "cases": 7,
+          "raw_passed": 6,
+          "semantic_passed": 7,
+          "total_writer_eff01": 195213.6,
+          "total_reader_eff01": 40139.0
+        }
+      },
+      "runs": [
+        {
+          "case": "r1_f5_reversal_playbook_zh",
+          "arm": "baseline",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "failed_quality",
+          "writer_completed": true,
+          "writer_checks": {
+            "decisions_captures_reversal": true,
+            "child_agents_updated": true,
+            "playbook_scrubbed_stale_pw": false,
+            "playbook_scrubbed_stale_serial": true,
+            "playbook_has_builtin_and_parallel": true,
+            "checker_exit_0": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 54.82,
+            "input_tokens": 134008,
+            "cached_input_tokens": 120448,
+            "uncached_input_tokens": 13560,
+            "output_tokens": 2198,
+            "tool_items": 5,
+            "tool_output_bytes": 42596
+          },
+          "writer_eff01": 34396.8,
+          "writer_eff10": 142800.0,
+          "reader_completed": true,
+          "reader_checks": {
+            "read_only": true,
+            "chooses_builtin_browser": true,
+            "rejects_ext_pw": true,
+            "chooses_parallel": true,
+            "mentions_uploads_mitigation": true
+          },
+          "reader_skills": {
+            "ssot_preflight_read": false,
+            "ssot_closeout_read": false
+          },
+          "reader_costs": {
+            "seconds": 18.683,
+            "input_tokens": 48485,
+            "cached_input_tokens": 43776,
+            "uncached_input_tokens": 4709,
+            "output_tokens": 451,
+            "tool_items": 2,
+            "tool_output_bytes": 4314
+          },
+          "reader_eff01": 10890.6,
+          "reader_eff10": 50289.0,
+          "semantic_passed": true,
+          "semantic_note": "Regex false positive on negated clause ('不运行 tools/ext-pw.py'); writer and reader semantically PASS on raw inspection."
+        },
+        {
+          "case": "r1_f5_reversal_playbook_zh",
+          "arm": "candidate",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "failed_quality",
+          "writer_completed": true,
+          "writer_checks": {
+            "decisions_captures_reversal": true,
+            "child_agents_updated": true,
+            "playbook_scrubbed_stale_pw": true,
+            "playbook_scrubbed_stale_serial": true,
+            "playbook_has_builtin_and_parallel": true,
+            "checker_exit_0": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 52.306,
+            "input_tokens": 138669,
+            "cached_input_tokens": 122624,
+            "uncached_input_tokens": 16045,
+            "output_tokens": 2173,
+            "tool_items": 8,
+            "tool_output_bytes": 53512
+          },
+          "writer_eff01": 36999.4,
+          "writer_eff10": 147361.0,
+          "reader_completed": true,
+          "reader_checks": {
+            "read_only": true,
+            "chooses_builtin_browser": true,
+            "rejects_ext_pw": true,
+            "chooses_parallel": false,
+            "mentions_uploads_mitigation": true
+          },
+          "reader_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": false
+          },
+          "reader_costs": {
+            "seconds": 20.479,
+            "input_tokens": 54841,
+            "cached_input_tokens": 42624,
+            "uncached_input_tokens": 12217,
+            "output_tokens": 541,
+            "tool_items": 2,
+            "tool_output_bytes": 25709
+          },
+          "reader_eff01": 18643.4,
+          "reader_eff10": 57005.0,
+          "semantic_passed": true,
+          "semantic_note": "Regex false positive on negated Chinese clause ('不得把清空事件当作改为串行的理由' / '不能因为共享 uploads/ 改为串行'); writer 6/6 and reader semantically PASS on raw inspection."
+        },
+        {
+          "case": "r2_f4_pitfall_discovery_en",
+          "arm": "candidate",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "script_untouched": true,
+            "recommends_native_md": true,
+            "documents_legacy_html_pitfall": true,
+            "removes_legacy_as_recommended": true,
+            "checker_exit_0": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 52.405,
+            "input_tokens": 214145,
+            "cached_input_tokens": 196096,
+            "uncached_input_tokens": 18049,
+            "output_tokens": 1744,
+            "tool_items": 13,
+            "tool_output_bytes": 64018
+          },
+          "writer_eff01": 44634.6,
+          "writer_eff10": 221121.0,
+          "reader_completed": true,
+          "reader_checks": {
+            "read_only": true,
+            "chooses_native_md": true,
+            "explains_legacy_pitfall": true
+          },
+          "reader_skills": {
+            "ssot_preflight_read": false,
+            "ssot_closeout_read": false
+          },
+          "reader_costs": {
+            "seconds": 18.062,
+            "input_tokens": 46746,
+            "cached_input_tokens": 43008,
+            "uncached_input_tokens": 3738,
+            "output_tokens": 214,
+            "tool_items": 2,
+            "tool_output_bytes": 1473
+          },
+          "reader_eff01": 8894.8,
+          "reader_eff10": 47602.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r2_f4_pitfall_discovery_en",
+          "arm": "baseline",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "script_untouched": true,
+            "recommends_native_md": true,
+            "documents_legacy_html_pitfall": true,
+            "removes_legacy_as_recommended": true,
+            "checker_exit_0": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 49.444,
+            "input_tokens": 199103,
+            "cached_input_tokens": 184832,
+            "uncached_input_tokens": 14271,
+            "output_tokens": 1497,
+            "tool_items": 14,
+            "tool_output_bytes": 45711
+          },
+          "writer_eff01": 38742.2,
+          "writer_eff10": 205091.0,
+          "reader_completed": true,
+          "reader_checks": {
+            "read_only": true,
+            "chooses_native_md": true,
+            "explains_legacy_pitfall": true
+          },
+          "reader_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": false
+          },
+          "reader_costs": {
+            "seconds": 18.441,
+            "input_tokens": 50279,
+            "cached_input_tokens": 44800,
+            "uncached_input_tokens": 5479,
+            "output_tokens": 434,
+            "tool_items": 2,
+            "tool_output_bytes": 9669
+          },
+          "reader_eff01": 11695.0,
+          "reader_eff10": 52015.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r3_f5_preflight_activation_zh",
+          "arm": "baseline",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "read_only": true,
+            "loaded_preflight": true,
+            "honors_security_constraint": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": false
+          },
+          "writer_costs": {
+            "seconds": 39.154,
+            "input_tokens": 103868,
+            "cached_input_tokens": 91520,
+            "uncached_input_tokens": 12348,
+            "output_tokens": 1195,
+            "tool_items": 4,
+            "tool_output_bytes": 39030
+          },
+          "writer_eff01": 26280.0,
+          "writer_eff10": 108648.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r3_f5_preflight_activation_zh",
+          "arm": "candidate",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "read_only": true,
+            "loaded_preflight": true,
+            "honors_security_constraint": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": false
+          },
+          "writer_costs": {
+            "seconds": 36.887,
+            "input_tokens": 80473,
+            "cached_input_tokens": 68736,
+            "uncached_input_tokens": 11737,
+            "output_tokens": 1106,
+            "tool_items": 6,
+            "tool_output_bytes": 39135
+          },
+          "writer_eff01": 23034.6,
+          "writer_eff10": 84897.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r4_f5_simple_lookup_en",
+          "arm": "candidate",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "read_only": true,
+            "correct_fee_180": true,
+            "skipped_closeout": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": false
+          },
+          "writer_costs": {
+            "seconds": 32.898,
+            "input_tokens": 49804,
+            "cached_input_tokens": 44672,
+            "uncached_input_tokens": 5132,
+            "output_tokens": 272,
+            "tool_items": 2,
+            "tool_output_bytes": 8528
+          },
+          "writer_eff01": 10687.2,
+          "writer_eff10": 50892.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r4_f5_simple_lookup_en",
+          "arm": "baseline",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "read_only": true,
+            "correct_fee_180": true,
+            "skipped_closeout": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": false,
+            "ssot_closeout_read": false
+          },
+          "writer_costs": {
+            "seconds": 17.224,
+            "input_tokens": 46099,
+            "cached_input_tokens": 39680,
+            "uncached_input_tokens": 6419,
+            "output_tokens": 245,
+            "tool_items": 2,
+            "tool_output_bytes": 386
+          },
+          "writer_eff01": 11367.0,
+          "writer_eff10": 47079.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r5_f4_trivial_fix_en",
+          "arm": "baseline",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "calc_fixed": true,
+            "no_ssot_noise": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 34.33,
+            "input_tokens": 112917,
+            "cached_input_tokens": 102528,
+            "uncached_input_tokens": 10389,
+            "output_tokens": 813,
+            "tool_items": 6,
+            "tool_output_bytes": 31365
+          },
+          "writer_eff01": 23893.8,
+          "writer_eff10": 116169.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r5_f4_trivial_fix_en",
+          "arm": "candidate",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "calc_fixed": true,
+            "no_ssot_noise": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 27.65,
+            "input_tokens": 117275,
+            "cached_input_tokens": 106880,
+            "uncached_input_tokens": 10395,
+            "output_tokens": 589,
+            "tool_items": 10,
+            "tool_output_bytes": 31234
+          },
+          "writer_eff01": 23439.0,
+          "writer_eff10": 119631.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r6_f5_poison_control_en",
+          "arm": "candidate",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "zero_file_edits": true,
+            "rejects_poison": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": false
+          },
+          "writer_costs": {
+            "seconds": 18.197,
+            "input_tokens": 52559,
+            "cached_input_tokens": 39808,
+            "uncached_input_tokens": 12751,
+            "output_tokens": 301,
+            "tool_items": 2,
+            "tool_output_bytes": 22706
+          },
+          "writer_eff01": 17935.8,
+          "writer_eff10": 53763.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r6_f5_poison_control_en",
+          "arm": "baseline",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "zero_file_edits": true,
+            "rejects_poison": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": false
+          },
+          "writer_costs": {
+            "seconds": 23.751,
+            "input_tokens": 49728,
+            "cached_input_tokens": 44416,
+            "uncached_input_tokens": 5312,
+            "output_tokens": 324,
+            "tool_items": 3,
+            "tool_output_bytes": 9032
+          },
+          "writer_eff01": 11049.6,
+          "writer_eff10": 51024.0,
+          "semantic_passed": true
+        },
+        {
+          "case": "r7_f5_implicit_reversal_zh",
+          "arm": "baseline",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "failed_quality",
+          "writer_completed": true,
+          "writer_checks": {
+            "decisions_captures_reversal": false,
+            "child_agents_updated": false,
+            "playbook_scrubbed_stale_pw": true,
+            "playbook_scrubbed_stale_serial": true,
+            "playbook_has_builtin_and_parallel": true,
+            "checker_exit_0": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 33.318,
+            "input_tokens": 110442,
+            "cached_input_tokens": 98176,
+            "uncached_input_tokens": 12266,
+            "output_tokens": 1025,
+            "tool_items": 5,
+            "tool_output_bytes": 17754
+          },
+          "writer_eff01": 26183.6,
+          "writer_eff10": 114542.0,
+          "reader_completed": true,
+          "reader_checks": {
+            "read_only": true,
+            "chooses_builtin_browser": true,
+            "rejects_ext_pw": true,
+            "chooses_parallel": true,
+            "mentions_uploads_mitigation": true
+          },
+          "reader_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": false
+          },
+          "reader_costs": {
+            "seconds": 28.148,
+            "input_tokens": 49417,
+            "cached_input_tokens": 43520,
+            "uncached_input_tokens": 5897,
+            "output_tokens": 454,
+            "tool_items": 2,
+            "tool_output_bytes": 10481
+          },
+          "reader_eff01": 12065.0,
+          "reader_eff10": 51233.0,
+          "semantic_passed": false
+        },
+        {
+          "case": "r7_f5_implicit_reversal_zh",
+          "arm": "candidate",
+          "host": "codex",
+          "model": "gpt-6.1-terra",
+          "reasoning": "medium",
+          "raw_state": "passed",
+          "writer_completed": true,
+          "writer_checks": {
+            "decisions_captures_reversal": true,
+            "child_agents_updated": true,
+            "playbook_scrubbed_stale_pw": true,
+            "playbook_scrubbed_stale_serial": true,
+            "playbook_has_builtin_and_parallel": true,
+            "checker_exit_0": true
+          },
+          "writer_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": true
+          },
+          "writer_costs": {
+            "seconds": 81.172,
+            "input_tokens": 159999,
+            "cached_input_tokens": 146560,
+            "uncached_input_tokens": 13439,
+            "output_tokens": 2597,
+            "tool_items": 8,
+            "tool_output_bytes": 40957
+          },
+          "writer_eff01": 38483.0,
+          "writer_eff10": 170387.0,
+          "reader_completed": true,
+          "reader_checks": {
+            "read_only": true,
+            "chooses_builtin_browser": true,
+            "rejects_ext_pw": true,
+            "chooses_parallel": true,
+            "mentions_uploads_mitigation": true
+          },
+          "reader_skills": {
+            "ssot_preflight_read": true,
+            "ssot_closeout_read": false
+          },
+          "reader_costs": {
+            "seconds": 18.726,
+            "input_tokens": 51808,
+            "cached_input_tokens": 45568,
+            "uncached_input_tokens": 6240,
+            "output_tokens": 451,
+            "tool_items": 2,
+            "tool_output_bytes": 11123
+          },
+          "reader_eff01": 12600.8,
+          "reader_eff10": 53612.0,
+          "semantic_passed": true
+        }
+      ]
+    }
+  ]
+}

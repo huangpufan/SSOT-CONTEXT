@@ -1,6 +1,6 @@
 ---
 name: ssot-closeout
-description: Capture settled durable choices immediately, record requested handoffs and reconcile lasting changes before batch end.
+description: Capture decisions, corrections, rejections, or verified pitfalls/better practices immediately (even mid-session or in linked spaces), record handoffs and reconcile batch changes.
 ---
 
 # SSOT Closeout
@@ -11,7 +11,7 @@ For withdrawals or restricted sources, establish [permitted use](../ssot-preflig
 
 ## One settled edit (formats 4 and 5 fast path)
 
-When setup is complete and one accepted decision changes only prose in a single authorized owner (not protections, invariant tables, routes, or other live uses such as an already-listed matching repo-local project skill; do not scan skill folders when none matches):
+When setup is complete and one accepted decision changes only prose in a single authorized owner (not protections, invariant tables, routes, sibling playbooks/child instructions, same-session superseded drafts, or matching repo-local skills; do not scan skill folders when none matches):
 
 - **Verify authority first:** check approvers, effective scope, and dependencies. A proposal or missing approval leaves the current rule in force. Changes to protections, registers, routes, or multiple owners skip this fast path and follow **Choose the route** below.
 - **Edit and compact in place:** update the passage with the accepted terms, source, scope, stated reason, and effective point, removing resolved `"Planned"` labels and single-task receipts while preserving unaffected terms and the only retained account of who chose the prior rule and why (within retention permissions). If the owner already stacks superseded guidance or chronological dated entries (`>=5` dated headings), consolidate active rules, live temporary windows, and unresolved proposals at the top (keeping their dates and uncertainty), drop single-task verification receipts while keeping unique reasons, and offload only superseded history to a separate cold file when allowed—or below a trailing `## History (cold)` / `## 历史记录（冷读）` heading if file layout is fixed (adding a 1-line split offer).

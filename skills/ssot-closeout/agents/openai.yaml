@@ -1,4 +1,4 @@
 interface:
   display_name: "SSOT Closeout"
-  short_description: "Capture choices, record handoffs and reconcile changes"
-  default_prompt: "Use $ssot-closeout for settled durable goals, preferences and decisions, requested task handoffs, and before finishing a substantive batch."
+  short_description: "Capture choices, pitfalls, handoffs and reconcile live drift"
+  default_prompt: "Use $ssot-closeout immediately for settled decisions, corrections, rejections or verified pitfalls/better practices (including mid-session or in linked spaces), requested handoffs, and before finishing a substantive batch."
