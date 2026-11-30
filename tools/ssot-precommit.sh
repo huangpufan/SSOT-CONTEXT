@@ -9,12 +9,12 @@ resolve_script_dir() {
   local path="${BASH_SOURCE[0]}" hops=0 dir link
   while [[ -L "$path" ]]; do
     hops=$((hops + 1))
-    (( hops <= 20 )) || break
-    link="$(readlink "$path")" || break
+    (( hops <= 40 )) || return 1
+    link="$(readlink "$path")" || return 1
     if [[ "$link" == /* ]]; then
       path="$link"
     else
-      dir="$(cd "$(dirname "$path")" && pwd -P)" || break
+      dir="$(cd "$(dirname "$path")" && pwd -P)" || return 1
       path="$dir/$link"
     fi
   done
@@ -69,13 +69,53 @@ resolve_abs_path() {
   fi
 }
 
+# Resolve missing components and symlinks without GNU readlink options.
+# Lexical mode preserves symlinks for Git pathspecs; physical mode follows them.
+ssot_resolve_path() (
+  local pending="$1" mode="$2" base component link canonical hops=0
+  [[ "$pending" == /* ]] || pending="$(pwd -P)/$pending"
+  base=""
+  while [[ -n "$pending" ]]; do
+    pending="${pending#/}"
+    [[ -n "$pending" ]] || break
+    component="${pending%%/*}"
+    if [[ "$pending" == */* ]]; then pending="${pending#*/}"; else pending=""; fi
+    case "$component" in
+      ''|.) continue ;;
+      ..) base="${base%/*}"; continue ;;
+    esac
+    if [[ "$mode" == physical && -L "$base/$component" ]]; then
+      hops=$((hops + 1)); (( hops <= 40 )) || return 1
+      link="$(readlink "$base/$component")" || return 1
+      [[ -n "$link" ]] || return 1
+      if [[ "$link" == /* ]]; then base=""; fi
+      pending="$link/$pending"
+    else
+      base="$base/$component"
+      if [[ "$mode" == physical && -d "$base" ]]; then
+        (cd "$base" && pwd -P >/dev/null) || return 1
+      elif [[ "$mode" == physical && -e "$base" && -n "$pending" ]]; then
+        return 1
+      fi
+    fi
+  done
+  base="${base:-/}"
+  # Cross-check Python's realpath when available; the component walk above
+  # rejects loops and inaccessible directories that realpath can leave unresolved.
+  if [[ "$mode" == physical ]] && command -v python3 >/dev/null 2>&1; then
+    canonical="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1")" || return 1
+    [[ "$canonical" == "$base" ]] || return 1
+  fi
+  printf '%s\n' "$base"
+)
+
 # Resolve symlinks for both relative and absolute targets, including missing leaves.
-ssot_abs="$(readlink -m -- "$SSOT_TARGET")"
+ssot_abs="$(ssot_resolve_path "$SSOT_TARGET" physical)" || { echo "ssot-precommit: cannot resolve SSOT target" >&2; exit 2; }
 if [[ "$ssot_abs" != "$REPO_ROOT_REAL" && "$ssot_abs" != "$REPO_ROOT_REAL/"* ]]; then
   echo "ssot-precommit: SSOT_DIR '$SSOT_TARGET' is outside repository root '$REPO_ROOT'" >&2
   exit 2
 fi
-ssot_lexical="$(readlink -ms -- "$SSOT_TARGET")"
+ssot_lexical="$(ssot_resolve_path "$SSOT_TARGET" lexical)" || { echo "ssot-precommit: cannot resolve SSOT target" >&2; exit 2; }
 if [[ "$ssot_lexical" != "$REPO_ROOT_REAL" && "$ssot_lexical" != "$REPO_ROOT_REAL/"* ]]; then
   echo "ssot-precommit: SSOT_DIR '$SSOT_TARGET' is outside repository root '$REPO_ROOT'" >&2
   exit 2
@@ -83,7 +123,7 @@ fi
 SSOT_TARGET="${ssot_lexical#"$REPO_ROOT_REAL"/}"
 [[ "$SSOT_TARGET" != "$REPO_ROOT_REAL" ]] || SSOT_TARGET=.
 if [[ -d "$SSOT_TARGET" ]]; then
-  entry_abs="$(readlink -m -- "$SSOT_TARGET/README.md")"
+  entry_abs="$(ssot_resolve_path "$SSOT_TARGET/README.md" physical)" || { echo "ssot-precommit: cannot resolve SSOT entry" >&2; exit 2; }
   if [[ "$entry_abs" != "$REPO_ROOT_REAL" && "$entry_abs" != "$REPO_ROOT_REAL/"* ]]; then
     echo "ssot-precommit: SSOT entry is outside repository root" >&2
     exit 2

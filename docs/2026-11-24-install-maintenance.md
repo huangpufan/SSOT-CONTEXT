@@ -36,7 +36,21 @@ If installed copies are tracked by Git, conversion appears as deleted tracked fi
 
 For an installation already linked to a persistent local checkout, update that checkout instead of running the copy installer. Repoint it with the local-link command above if its source moved. The normal installer still produces independent copies and can replace links when explicitly used to reinstall; do not silently change an agreed live installation back to copies.
 
-Resolve the target agent and scope as in [INSTALL.md](../INSTALL.md#1-resolve-the-installation-choices). To update, use the downloaded installer:
+In a fresh shell, run the following setup before the update, removal, or [frozen v2 upgrade](#upgrading-from-2x-or-3x-to-40) commands below. Choose the actual agent key and `project` or `global` scope as described in [INSTALL.md](../INSTALL.md#1-resolve-the-installation-choices); for project scope, run from the target repository. Replace the two example values before running:
+
+```bash
+ssot_agent='<agent-key>'
+ssot_scope='<project-or-global>'
+ssot_install_dir="$(mktemp -d)"
+if ! curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 \
+  https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh \
+  -o "$ssot_install_dir/install.sh"; then
+  rm -rf "$ssot_install_dir"
+  echo 'Installer download failed; retry setup before continuing.' >&2
+fi
+```
+
+To update, use the downloaded installer:
 
 ```bash
 # Update only the selected agent and scope.
@@ -107,7 +121,7 @@ Version 4.0 uses `ssot_format: 4`: `SSOT/README.md` routes to maintained reposit
 - A v3 migration preserves knowledge, invariant IDs and statuses, and existing owner paths. A v2 migration additionally extracts durable content before removing certification ledgers and repoints scripts using retired v2 tools. Preserve unique uncommitted material before removing anything; migration is one commit with no unrelated changes.
 - Every installation that writes the repository must use v4 before migration; old v3 agents otherwise misread external-owner routes. To retain v3, choose a v3 release with `--ref`.
 - Reconcile the instruction block and restart the session. Decision capture saves accepted durable confirmations, corrections, rejections, and scope limits immediately; batch closeout reconciles final behavior. Setup and catch-up inspect accessible project-related AI conversations, including later additions to existing threads, without putting private raw transcripts in the repository. Report inaccessible sources and examined ranges; commit watermarks do not certify conversation coverage. No automatic background collection or zero-omission guarantee is provided.
-- To stay on v2 instead, upgrade with `--ref v2-final`, which installs the frozen last v2 release (2.86):
+- To stay on v2 instead, run the [fresh-shell setup](#update-or-remove-an-existing-installation) above, then upgrade with `--ref v2-final`, which installs the frozen last v2 release (2.86):
 
 ```bash
 bash "$ssot_install_dir/install.sh" --upgrade --agent "$ssot_agent" --scope "$ssot_scope" --ref v2-final
@@ -125,7 +139,7 @@ When staged changes stay outside `SSOT/`, `.md`/`.mdc` files, `.cursorrules`, `.
 
 ## Optional zero-token Claude Code Stop and PreCompact hook
 
-For Claude Code repositories that want deterministic mechanical checks before a turn ends (without waiting for `git commit` and without adding model-read protocol text), wire the opt-in [`tools/ssot-claude-hook.sh`](../tools/ssot-claude-hook.sh) script in `.claude/settings.json` (`Stop` and optional `PreCompact` hooks). In `stop` mode, it checks `stop_hook_active` from Claude Code's stdin JSON first to prevent retry loops, skips immediately when edits stay outside `SSOT/`, Markdown files, and deletions/renames (never imposing a code-doc co-change gate), and otherwise runs `ssot-check.py`—exiting with code `2` and stderr feedback only on mechanical errors such as broken links, malformed registers, or unauthorized `confirmed` invariant edits. In `pre-compact` mode, it stays strictly read-only (always exit `0`) and prints a short reminder of the active entry and dirty context files before compaction.
+For Claude Code repositories that want deterministic mechanical checks before a turn ends (without waiting for `git commit` and without adding model-read protocol text), wire the opt-in [`tools/ssot-claude-hook.sh`](../tools/ssot-claude-hook.sh) script in `.claude/settings.json` (`Stop` and optional `PreCompact` hooks). In `stop` mode, it checks `stop_hook_active` from Claude Code's stdin JSON first to prevent retry loops, blocks deterministically if a tracked `SSOT/` or Format-5 entry is deleted, skips immediately when edits stay outside `SSOT/`, Markdown files, and deletions/renames (never imposing a code-doc co-change gate), and otherwise runs `ssot-check.py` (discovering project-local and global `CODEX_HOME`/`CLAUDE_CONFIG_DIR`/`DSH_HOME` checkers)—exiting with code `2` and stderr feedback only on mechanical errors. Set `SSOT_HOOK_STRICT=1` to fail closed if `ssot-check.py`, `python3`, or Git status is unavailable. In `pre-compact` mode, it stays strictly read-only (always exit `0`) and prints a short reminder of the active entry and dirty context files before compaction.
 
 ```json
 {
@@ -135,6 +149,29 @@ For Claude Code repositories that want deterministic mechanical checks before a 
   }
 }
 ```
+
+## Optional zero-token Codex CLI Stop hook
+
+For Codex CLI (`0.172.0+` with the stable `hooks` feature enabled), wire the opt-in [`tools/ssot-codex-hook.sh`](../tools/ssot-codex-hook.sh) adapter (sharing zero-duplication check logic with the Claude hook via `tools/ssot-hook-common.sh`) in `$CODEX_HOME/hooks.json` or a trusted project `.codex/hooks.json`. It honors `stop_hook_active: true` by emitting `{}` and exiting `0` to prevent loops, honors the payload `cwd`, skips unrelated edits cleanly with `{}` and zero plain-text noise, and emits `{"decision":"block","reason":"..."}` (exit `0`) when `ssot-check.py` reports mechanical errors or a tracked SSOT/Format-5 entry is deleted.
+
+```json
+{
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "/path/to/SSOT-CONTEXT/tools/ssot-codex-hook.sh" }] }]
+  }
+}
+```
+
+## Optional offline redacted session audit CLI
+
+To evaluate post-upgrade skill activation, entry truncation, managed-block drift, and mechanical checker execution across explicitly authorized local session logs without touching `skills/` (`+0 B` model tax), network, or ambient home directories, run [`tools/ssot-session-audit.py`](../tools/ssot-session-audit.py):
+
+```bash
+python3 -B tools/ssot-session-audit.py --host codex --format json /path/to/session1.jsonl /path/to/session2.jsonl
+python3 -B tools/ssot-session-audit.py --host dsh --format text /path/to/session.v4.jsonl.zstd
+```
+
+The tool deduplicates resumed turns, separates consumer sessions from subagent workers and unknown roles, never overstates a single checker invocation as blocked tampering, strips all paths/IDs/prompts/outputs from its fixed-key aggregate report, and keeps `counterfactual`, `billed_usd`, and `human_review_minutes` explicitly `unknown`.
 
 ## Agent Plugins 1.0.0 manifest
 

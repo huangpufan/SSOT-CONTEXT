@@ -160,6 +160,8 @@ SSOT-CONTEXT 支持两种模式：
 |---|---|---|
 | [`tools/ssot-precommit.sh`](./tools/ssot-precommit.sh) | 零 token Git 预提交守卫，对暂存的 context 变更运行 `ssot-check.py`（无关提交毫秒级跳过）。 | [预提交守卫配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-git-pre-commit-guard) |
 | [`tools/ssot-claude-hook.sh`](./tools/ssot-claude-hook.sh) | 零 token Claude Code `Stop` 与 `PreCompact` 钩子，提供回合结束机械检查与压缩前只读提醒。 | [Claude Code 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-claude-code-stop-and-precompact-hook) |
+| [`tools/ssot-codex-hook.sh`](./tools/ssot-codex-hook.sh) | 零 token Codex CLI `Stop` 钩子，遇机械错误以 JSON 阻断回传诊断并自带防死循环守卫。 | [Codex CLI 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-codex-cli-stop-hook) |
+| [`tools/ssot-session-audit.py`](./tools/ssot-session-audit.py) | 离线、只读、隐私脱敏聚合审计显式传入的 Codex / DSH 会话日志，不接触默认主目录或网络。 | [会话审计用法](./docs/2026-11-24-install-maintenance.md#optional-offline-redacted-session-audit-cli) |
 | [`tools/ssot-backlinks.py`](./tools/ssot-backlinks.py) | 移动或修订文档前，在显式授权的 Markdown 源文件范围内做确定性工作树反向链接查询。 | 运行 `python3 tools/ssot-backlinks.py --help` |
 | [`tools/link-local.py`](./tools/link-local.py) | 将本机各 Agent 的 Skill 安装安全软链接到同一份持久化 SSOT-CONTEXT 源码仓，支持备份与回滚。 | [本机软链接指南](./docs/2026-11-24-install-maintenance.md#link-local-installations-to-one-checkout) |
 
@@ -196,7 +198,7 @@ curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/instal
 ## 诚实边界
 
 - **不后台采集，也不替代宿主权限。** Skill 只在 Agent 加载并看到输入时发挥作用；它无法删除触及不到的副本（Git 历史、备份、服务商日志），也无法绕过宿主的文件访问控制。
-- **纯提示词路径的遵守上限。** 仅靠提示词无法在所有宿主上保证 100% 触发收尾检查，也不会自动同步各 Git worktree 中复制的指令块或入库的技能副本——对硬门禁有要求时，请配合 `--sync-block`、全局或软链接安装、主题分片以及可选的零 token Git / Claude 钩子（[真实会话审计](./docs/2026-11-24-real-session-stage5-audit.md)）。
+- **纯提示词路径的遵守上限。** 仅靠提示词无法在所有宿主上保证 100% 触发收尾检查，也不会自动同步各 Git worktree 中复制的指令块或入库的技能副本——对硬门禁有要求时，请配合 `--sync-block`、全局或软链接安装、主题分片以及可选的零 token Git / Claude / Codex 钩子（[真实会话审计](./docs/2026-11-24-real-session-stage5-audit.md)）。
 - **决策权与受限来源边界。** 换人接手依项目决策权保留前后归属与唯一旧理由（[决策证据](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)）；受限来源支持仅元数据撤回（[来源集成](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)）以及使用 `--owners` 限定文件范围的机械检查（[受限检查](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)）。
 - **从真实需求演进，不堆砌规则。** 改进从反复出现的长期 context 需求与整任务证据出发，而不是按单次失误往上加条款（[演进方向](./DESIGN.md#accepted-direction-evolve-from-context-needs)）。
 

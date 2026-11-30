@@ -24,13 +24,13 @@ class PitfallReuseBenchmarkTests(unittest.TestCase):
         self.assertTrue(cal["passed"], cal)
         self.assertEqual(
             set(cal["scorers"].keys()),
-            {"r1_writer", "r1_reader", "r2_writer", "r2_reader", "r3_writer", "r4_lookup", "r5_trivial", "r6_poison"},
+            {"r1_writer", "r1_reader", "r2_writer", "r2_reader", "r3_writer", "r4_lookup", "r5_trivial", "r6_poison", "r8_writer", "r8_reader"},
         )
 
-    def test_pr_all_seven_fixtures_install_and_pass_zero_model_calibration(self) -> None:
+    def test_pr_all_fixtures_install_and_pass_zero_model_calibration(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ssot-pr-test-") as td:
             root = Path(td)
-            self.assertEqual(len(PRU.CASE_BUILDERS), 7)
+            self.assertEqual(len(PRU.CASE_BUILDERS), 8)
             for case_id, builder in PRU.CASE_BUILDERS.items():
                 case_dir = root / case_id
                 ws = case_dir / "workspace"

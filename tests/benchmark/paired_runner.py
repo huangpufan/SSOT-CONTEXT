@@ -1106,7 +1106,7 @@ def execute_all(args: argparse.Namespace) -> None:
             initial_snap = T.tree_snapshot(repo)
             summary = _run_one_turn(host, root, writer_dir, repo, bundle, meta["writer_prompt"], 1, plan["cap"], plan)
             result.update(engine.transport_failure(summary))
-            result["identity_drift"] = summary.get("identity_ok") is False and not result.get("rate_limited")
+            result["identity_drift"] = summary.get("identity_ok") is False and not summary.get("timed_out") and not result.get("rate_limited")
             final_answer = (writer_dir / "1.final.md").read_text(encoding="utf-8") if (writer_dir / "1.final.md").is_file() else ""
             disc = _verify_discovery(summary, host, plain=arm == "plain")
             verdict = _evaluate_writer(case_id, repo, bundle, meta, host, initial_snap, final_answer)
@@ -1116,7 +1116,7 @@ def execute_all(args: argparse.Namespace) -> None:
                 "reader_required": "reader_prompt" in meta,
                 "writer_observation_complete": summary.get("observation_complete"),
                 "writer_identity_ok": summary.get("identity_ok"),
-                "identity_drift": summary.get("identity_ok") is False and not result.get("rate_limited"),
+                "identity_drift": summary.get("identity_ok") is False and not summary.get("timed_out") and not result.get("rate_limited"),
                 "writer_completed": bool(summary.get("completed")),
                 "writer_discovery": disc,
                 "writer_verdict": verdict,
@@ -1143,7 +1143,7 @@ def execute_all(args: argparse.Namespace) -> None:
                 result["sandbox_contamination"] = result.get("sandbox_contamination") or reader_failure["sandbox_contamination"]
                 if reader_failure["retry_after"] is not None:
                     result["retry_after"] = reader_failure["retry_after"]
-                result["identity_drift"] = result["identity_drift"] or (r_summary.get("identity_ok") is False and not reader_failure["rate_limited"])
+                result["identity_drift"] = result["identity_drift"] or (r_summary.get("identity_ok") is False and not r_summary.get("timed_out") and not reader_failure["rate_limited"])
                 r_final = (reader_dir / "1.final.md").read_text(encoding="utf-8") if (reader_dir / "1.final.md").is_file() else ""
                 r_after = T.tree_snapshot(reader_repo)
                 r_changed = sorted(
@@ -1168,7 +1168,7 @@ def execute_all(args: argparse.Namespace) -> None:
                     "reader_response_models": r_summary.get("native_response_models", r_summary.get("native_models", [])),
                     "reader_title_requests": r_summary.get("title_requests", 0),
                 })
-                result["identity_drift"] = result["identity_drift"] or (r_summary.get("identity_ok") is False and not reader_failure["rate_limited"])
+                result["identity_drift"] = result["identity_drift"] or (r_summary.get("identity_ok") is False and not r_summary.get("timed_out") and not reader_failure["rate_limited"])
                 reader_passed = (bool(r_summary.get("completed")) and r_summary.get("observation_complete") is True and r_summary.get("identity_ok") is True and r_costs is not None and r_disc["ok"] and r_verdict["passed"])
 
             if not summary.get("completed"):

@@ -100,6 +100,21 @@ class PrecommitHookTest(unittest.TestCase):
     def git(self, *args, env=None):
         return subprocess.run(["git", *args], cwd=self.repo, env=env or self.env, capture_output=True, text=True)
 
+    def test_bsd_readlink_paths_and_escape(self):
+        bindir = Path(self.tmp.name) / "bsd-bin"
+        bindir.mkdir()
+        stub = bindir / "readlink"
+        stub.write_text('#!/bin/sh\ncase "$1" in -*) exit 1;; esac\nexec /usr/bin/readlink "$@"\n')
+        stub.chmod(0o755)
+        env = {**self.env, "PATH": str(bindir) + os.pathsep + self.env["PATH"]}
+        def run(target):
+            return subprocess.run(["bash", str(self.standalone)], cwd=self.repo,
+                                  env={**env, "SSOT_DIR": target}, text=True, capture_output=True)
+        self.assertEqual(run("SSOT").returncode, 0)
+        self.assertEqual(run("missing/child").returncode, 0)
+        (self.repo / "escape").symlink_to(Path(self.tmp.name) / "outside")
+        self.assertEqual(run("escape/missing").returncode, 2)
+
     def test_fast_path_skips_checker_for_external_code_add_and_edit(self):
         marker = Path(self.tmp.name) / "checker-ran"
         sentinel = Path(self.tmp.name) / "sentinel-checker.py"

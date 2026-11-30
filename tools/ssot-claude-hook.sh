@@ -5,7 +5,19 @@
 set -euo pipefail
 MODE="${1:-stop}"
 case "$MODE" in stop|pre-compact) ;; -h|--help) echo 'Usage: ssot-claude-hook.sh <stop|pre-compact>'; exit 0 ;; *) echo "Unknown mode: $MODE" >&2; exit 1 ;; esac
-SCRIPT_DIR="$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
+resolve_script_dir() {
+  local path="${BASH_SOURCE[0]}" dir link hops=0
+  while [[ -L "$path" ]]; do
+    hops=$((hops + 1)); (( hops <= 40 )) || return 1
+    link="$(readlink "$path")" || return 1
+    if [[ "$link" == /* ]]; then path="$link"; else
+      dir="$(cd "$(dirname "$path")" && pwd -P)" || return 1
+      path="$dir/$link"
+    fi
+  done
+  cd "$(dirname "$path")" && pwd -P
+}
+SCRIPT_DIR="$(resolve_script_dir)"
 input="$(cat)"
 if [[ "$MODE" == stop ]] && command -v python3 >/dev/null 2>&1 && python3 -c 'import json,sys
 try: active=json.load(sys.stdin).get("stop_hook_active") is True

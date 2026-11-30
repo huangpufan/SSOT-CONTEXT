@@ -4,7 +4,19 @@
 # SSOT_HOOK_ALWAYS=1 forces checking; SSOT_HOOK_STRICT=1 requires checker,
 # Python and readable Git status. Warnings do not block.
 set -euo pipefail
-SCRIPT_DIR="$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
+resolve_script_dir() {
+  local path="${BASH_SOURCE[0]}" dir link hops=0
+  while [[ -L "$path" ]]; do
+    hops=$((hops + 1)); (( hops <= 40 )) || return 1
+    link="$(readlink "$path")" || return 1
+    if [[ "$link" == /* ]]; then path="$link"; else
+      dir="$(cd "$(dirname "$path")" && pwd -P)" || return 1
+      path="$dir/$link"
+    fi
+  done
+  cd "$(dirname "$path")" && pwd -P
+}
+SCRIPT_DIR="$(resolve_script_dir)"
 input="$(cat)"
 # Python is required by Codex's JSON protocol and by the checker.
 if ! command -v python3 >/dev/null 2>&1; then

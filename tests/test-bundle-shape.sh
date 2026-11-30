@@ -47,6 +47,47 @@ if not isinstance(name, str) or not re.match(r"^[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0
 expected_ver = f"{ver}.0" if ver.count(".") == 1 else ver
 if data.get("version") != expected_ver:
     sys.exit(f"plugin.json version {data.get('version')!r} != expected {expected_ver!r}")
+
+def validate_types(manifest):
+    description = manifest.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise ValueError("description must be a non-empty string")
+    for field in ("license", "homepage", "repository"):
+        if field in manifest and not isinstance(manifest[field], str):
+            raise ValueError(f"{field} must be a string")
+    if "author" in manifest:
+        author = manifest["author"]
+        if not isinstance(author, dict):
+            raise ValueError("author must be an object")
+        if not isinstance(author.get("name"), str) or not author["name"].strip():
+            raise ValueError("author.name must be a non-empty string")
+        for field in ("url", "email"):
+            if field in author and not isinstance(author[field], str):
+                raise ValueError(f"author.{field} must be a string")
+    if "keywords" in manifest:
+        keywords = manifest["keywords"]
+        if not isinstance(keywords, list) or any(
+            not isinstance(item, str) or not item.strip() for item in keywords
+        ):
+            raise ValueError("keywords must be a list of non-empty strings")
+
+try:
+    validate_types(data)
+except ValueError as exc:
+    sys.exit(str(exc))
+
+# Exercise the same validator against malformed manifest variants.
+for field, invalid in (
+    ("description", 42), ("keywords", "keyword"), ("keywords", [42]),
+    ("keywords", [""]), ("author", "name"), ("author", {"name": 42}),
+    ("author", {"name": "Name", "url": 42}),
+    ("author", {"name": "Name", "email": 42}),
+):
+    try:
+        validate_types({**data, field: invalid})
+    except ValueError:
+        continue
+    sys.exit(f"type validation accepted invalid {field}: {invalid!r}")
 PY
 then
   pass "plugin.json matches Agent Plugins 1.0.0 closed schema and VERSION ($VERSION_CONTENT)"

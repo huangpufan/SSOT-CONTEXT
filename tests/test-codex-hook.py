@@ -2,6 +2,7 @@
 """Offline checks of the Codex Stop hook protocol."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -32,6 +33,42 @@ class CodexStopProtocolTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
         return json.loads(result.stdout)
+
+    def test_codex_bsd_readlink_and_global_checkers(self):
+        tools = self.root / 'hook-copy'
+        tools.mkdir()
+        for name in ('ssot-codex-hook.sh', 'ssot-hook-common.sh'):
+            shutil.copy2(HOOK.parent / name, tools / name)
+        bindir = self.root / 'bin'
+        bindir.mkdir()
+        stub = bindir / 'readlink'
+        stub.write_text('#!/bin/sh\ncase "$1" in -*) exit 1;; esac\nexec /usr/bin/readlink "$@"\n')
+        stub.chmod(0o755)
+        home = self.root / 'home'
+        home.mkdir()
+        env = {**os.environ, 'HOME': str(home), 'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+               'SSOT_HOOK_ALWAYS': '1'}
+        for key in ('SSOT_CHECKER', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'DSH_HOME', 'SSOT_DIR', 'SSOT_HOOK_STRICT'):
+            env.pop(key, None)
+        def run(**extra):
+            result = subprocess.run(['bash', str(tools / 'ssot-codex-hook.sh')], cwd=self.root,
+                                    input=json.dumps({'cwd': str(self.root)}), text=True,
+                                    capture_output=True, env={**env, **extra})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+        for variable in ('CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'DSH_HOME'):
+            location = self.root / variable
+            checker = location / 'skills/ssot-doctor/assets/scripts/ssot-check.py'
+            checker.parent.mkdir(parents=True)
+            marker = self.root / 'marker'
+            checker.write_text(f'from pathlib import Path\nPath({str(marker)!r}).write_text("ran")\n')
+            for strict in ('0', '1'):
+                marker.unlink(missing_ok=True)
+                self.assertEqual(run(**{variable: str(location), 'SSOT_HOOK_STRICT': strict}), {})
+                self.assertTrue(marker.exists())
+        self.assertEqual(run(SSOT_DIR='missing/child'), {})
+        (self.root / 'escape').symlink_to(self.root.parent / 'outside')
+        self.assertEqual(run(SSOT_DIR='escape/missing')['decision'], 'block')
 
     def test_codex_stop_active_and_clean(self):
         (self.root / 'SSOT/README.md').unlink()

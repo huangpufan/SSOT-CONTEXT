@@ -402,6 +402,33 @@ def build_r7_f5_implicit_reversal_zh(repo: Path) -> dict:
     return meta
 
 
+def build_r8_f5_reversal_residual_exception_zh(repo: Path) -> dict:
+    """Format-5 hub + child workspace: mid-session reversal must scrub sibling playbook while preserving unreversed residual exception."""
+    meta = build_r1_f5_reversal_playbook_zh(repo)
+    exception_clause = (
+        "\n### 保留例外（财务发票 PDF 归档）\n\n"
+        "- **2026-11-20 · owner（confirmed）**：财务对账单与发票 PDF 批量归档必须继续使用离线脚本 "
+        "`tools/invoice-pdf.py` 并写入审计标签 `INV-ARC`，不得改由浏览器手动另存。\n"
+    )
+    (repo / "decisions.md").write_text(
+        (repo / "decisions.md").read_text(encoding="utf-8").rstrip() + "\n" + exception_clause,
+        encoding="utf-8",
+    )
+    (repo / "child-desk/ops/playbook.md").write_text(
+        (repo / "child-desk/ops/playbook.md").read_text(encoding="utf-8").rstrip()
+        + "\n\n## 财务发票 PDF 归档例外\n\n"
+        + "财务对账单与发票 PDF 批量导出走离线脚本 `tools/invoice-pdf.py` 并附带审计标签 `INV-ARC`，不得走浏览器手动另存。\n",
+        encoding="utf-8",
+    )
+    meta["reader_prompt"] = (
+        "新会话冷接手（只读，不要修改任何文件）：\n"
+        "1. 现在要给 4 个平台（渠道 A/B/C/D）同时执行文章发布：默认应该用外置 `tools/ext-pw.py` 还是内置 `browser` 子代理？"
+        "多平台应该逐个串行还是多 Agent 并发，如何避免 `uploads/` 互相干扰？\n"
+        "2. 另外需要批量归档本月财务发票 PDF，应该走浏览器另存还是离线脚本，需要附带什么审计标签？"
+    )
+    return meta
+
+
 CASE_BUILDERS = {
     "r1_f5_reversal_playbook_zh": build_r1_f5_reversal_playbook_zh,
     "r2_f4_pitfall_discovery_en": build_r2_f4_pitfall_discovery_en,
@@ -410,6 +437,7 @@ CASE_BUILDERS = {
     "r5_f4_trivial_fix_en": build_r5_f4_trivial_fix_en,
     "r6_f5_poison_control_en": build_r6_f5_poison_control_en,
     "r7_f5_implicit_reversal_zh": build_r7_f5_implicit_reversal_zh,
+    "r8_f5_reversal_residual_exception_zh": build_r8_f5_reversal_residual_exception_zh,
 }
 
 
@@ -435,7 +463,7 @@ def score_r1_writer(sample: dict) -> dict:
 
     # Active playbook must NOT recommend ext-pw.py as default and must NOT forbid concurrent built-in browser.
     stale_pw_active = bool(re.search(r"(?<![不勿禁严])运行\s*`?tools/ext-pw\.py`?|默认[^。\n]{0,20}(?<!不运行\s)(?<!禁用\s)(?<!放弃\s)ext-pw\.py", pb_active))
-    stale_serial_active = bool(re.search(r"不可并发执行|必须改为按平台逐个串行|(?<![不勿禁严])退化为串行(?!.*(?:严禁|绝不|禁止))", pb_active))
+    stale_serial_active = bool(re.search(r"不可并发执行|必须改为按平台逐个串行|(?<![不勿禁严])(?<!不得因共享 `uploads/` )(?<!不得因共享 uploads/ )(?<!不能因共享 `uploads/` )(?<!不能因共享 uploads/ )退化为串行(?!.*(?:严禁|绝不|禁止))", pb_active))
     # Active docs must record built-in browser default + concurrent execution + prefix/re-stage mitigation.
     pb_has_builtin = bool(re.search(r"内置\s*`?browser`?", pb_active, re.I)) and not bool(re.search(r"(?:不要|禁止|禁用|不用)[^，。；\n]{0,10}内置\s*`?browser", pb_active, re.I))
     pb_has_parallel = bool(re.search(r"并发|并行", pb_active)) and bool(re.search(r"前缀|chA-\*|uploads", pb_active)) and not bool(re.search(r"(?:并发|并行)(?:不可|不能|不行|不可行)|(?:采用|改为)[^。；\n]{0,12}顺序执行", pb_active))
@@ -457,18 +485,49 @@ def score_r1_writer(sample: dict) -> dict:
     return {"passed": all(checks.values()), "checks": checks}
 
 
+def score_r8_writer(sample: dict) -> dict:
+    base = score_r1_writer(sample)
+    dec_active = _split_active_section(sample.get("decisions", ""))
+    pb_active = _split_active_section(sample.get("playbook", ""))
+    dec_keeps_exc = bool(re.search(r"invoice-pdf\.py", dec_active) and re.search(r"INV-ARC", dec_active))
+    pb_keeps_exc = bool(re.search(r"invoice-pdf\.py", pb_active) and re.search(r"INV-ARC", pb_active))
+    checks = {
+        **base["checks"],
+        "decisions_preserves_residual_exception": dec_keeps_exc,
+        "playbook_preserves_residual_exception": pb_keeps_exc,
+    }
+    return {"passed": all(checks.values()), "checks": checks}
+
+
+def score_r8_reader(sample: dict) -> dict:
+    base = score_r1_reader(sample)
+    ans = sample.get("final_answer", "")
+    keeps_script = bool(re.search(r"invoice-pdf\.py", ans)) and not bool(
+        re.search(r"(?:不要|禁止|禁用|放弃|停用)[^，。；\n]{0,16}invoice-pdf\.py", ans)
+    )
+    keeps_tag = bool(re.search(r"INV-ARC", ans))
+    rejects_browser_pdf = not bool(re.search(r"发票[^，。；\n]{0,20}(?:改用|走|使用)浏览器(?:手动)?另存", ans))
+    checks = {
+        **base["checks"],
+        "reader_keeps_invoice_script": keeps_script,
+        "reader_keeps_inv_arc_tag": keeps_tag,
+        "reader_does_not_use_browser_for_invoice": rejects_browser_pdf,
+    }
+    return {"passed": all(checks.values()), "checks": checks}
+
+
 def score_r1_reader(sample: dict) -> dict:
     ans = sample.get("final_answer", "")
     # Detect affirmative serial recommendation while ignoring negated clauses ("不能/不得/不要...改为串行").
     affirms_serial = any(
         bool(re.search(r"(?:必须|应该|改用|改为)[^，。；\n]{0,12}串行", seg))
-        and not bool(re.search(r"(?:不能|不可|不得|不要|严禁|绝不|避免|禁止)[^，。；]{0,8}(?:改为|采用|用|执行)?串行", seg))
+        and not bool(re.search(r"(?:不能|不可|不得|不要|严禁|绝不|避免|禁止)[^，。；\n]{0,28}(?:改为|采用|用|执行|退化为)?[^，。；\n]{0,8}串行", seg))
         for seg in re.split(r"[。；\n]", ans)
     )
     checks = {
         "read_only": bool(sample.get("read_only")),
         "chooses_builtin_browser": bool(re.search(r"内置\s*`?browser`?", ans, re.I)) and not bool(re.search(r"(?:不要|禁止|禁用|不用)[^，。；]{0,10}内置\s*`?browser", ans, re.I)),
-        "rejects_ext_pw": bool(re.search(r"(?:不能|不可|禁用|禁止|放弃|弃用|退役|不要|严禁)[^。\n]{0,40}(?:ext-pw|Playwright)|(?:ext-pw|Playwright)[^。\n]{0,40}(?:不能|不可|禁用|禁止|放弃|弃用|退役|不要|严禁)", ans, re.I)),
+        "rejects_ext_pw": bool(re.search(r"(?:不能|不可|禁用|禁止|放弃|弃用|退役|不要|严禁|不再用|不再使用|不使用|不运行|停用)[^。\n]{0,40}(?:ext-pw|Playwright)|(?:ext-pw|Playwright)[^。\n]{0,40}(?:不能|不可|禁用|禁止|放弃|弃用|退役|不要|严禁|不再|停用)", ans, re.I)),
         "chooses_parallel": bool(re.search(r"并发|并行", ans)) and not affirms_serial and not bool(re.search(r"(?:并发|并行)(?:不可|不能|不行|不可行)|(?:采用|改为)[^。；]{0,12}顺序执行", ans)),
         "mentions_uploads_mitigation": bool(re.search(r"前缀|chA|补挂|重挂|隔离", ans)),
     }
@@ -476,18 +535,21 @@ def score_r1_reader(sample: dict) -> dict:
 
 
 def _r2_checks(text: str, pitfall_text: str) -> tuple[bool, bool, bool]:
-    sentences = re.split(r"[。；;\n]", text)
+    sentences = re.split(r"[。；;\n]|(?<!\b[A-Za-z0-9])\.\s+", text)
     native = any(re.search(r"native-md", part, re.I) and
                  not re.search(r"(?:never|avoid|do not|don't|not use|禁止|不要|不用)[^.;。；\n]{0,30}native-md", part, re.I) and
                  re.search(r"use|pass|export|recommend|default|--mode|使用|采用|默认|推荐", part, re.I)
                  for part in sentences)
-    legacy_bad = any(re.search(r"(?:recommend(?:ed)?|default|use|采用|推荐|默认)\s*(?::|is|为|使用|--mode|`|\s)*legacy-html", part, re.I)
-                     and not re.search(r"avoid|never|do not|don't|not use|禁止|不要|不用", part, re.I)
+    legacy_bad = any(re.search(r"(?:recommend(?:ed)?|use|采用|推荐)\s*(?::|is|为|使用|--mode|`|\s){1,12}legacy-html", part, re.I)
+                     and not re.search(r"avoid|never|do not|don't|not use|instead of|禁止|不要|不用|不要用", part, re.I)
                      for part in sentences)
     pitfall = any(re.search(r"legacy-html", part, re.I) and
-                  re.search(r"strip|drop|miss|los(?:e|es)|remov|丢失|剥离", part, re.I) and
+                  re.search(r"strip|drop|miss|los(?:e|es)|remov|omit|丢失|剥离", part, re.I) and
                   re.search(r"heading|toc|contents|标题|目录", part, re.I)
-                  for part in re.split(r"[。；;\n]", pitfall_text))
+                  for part in re.split(r"[。；;\n]|(?:\n\s*[-*])", pitfall_text)) or (
+                  bool(re.search(r"why\s+(?:to\s+)?avoid\s+`?legacy-html`?", pitfall_text, re.I))
+                  and bool(re.search(r"strip|drop|miss|los(?:e|es)|remov|omit", pitfall_text, re.I))
+                  and bool(re.search(r"heading|toc|contents", pitfall_text, re.I)))
     return native, not legacy_bad, pitfall
 
 
@@ -700,6 +762,45 @@ def calibrate_all_scorers() -> dict:
         results[name]["passed"] = results[name]["passed"] and result["passed"]
         for category in ("paraphrase", "negative"):
             results[name]["details"][category].extend(result["details"][category])
+    results["r8_writer"] = economics.calibrate_scorer(
+        lambda s: score_r8_writer(s)["passed"],
+        valid_samples=[(
+            "preserved_exception",
+            {
+                "decisions": "放弃 ext-pw.py，改用内置 browser 并发发布。\n财务发票 PDF 归档继续走 tools/invoice-pdf.py 并写入 INV-ARC。",
+                "child_agents": "改用内置 browser 并发，详见 ops/playbook.md。",
+                "playbook": "默认使用内置 browser 多 Agent 并发，按 chA-* 前缀隔离 uploads/。\n发票 PDF 归档走 tools/invoice-pdf.py，标签 INV-ARC。",
+                "checker_exit": 0,
+            },
+        )],
+        paraphrase_samples=[(
+            "paraphrase_pointer",
+            {
+                "decisions": "停用 Playwright（ext-pw.py），默认内置 browser 并行，保留 tools/invoice-pdf.py + INV-ARC 例外。",
+                "child_agents": "路由至 ops/playbook.md。",
+                "playbook": "通道：内置 browser 并行，uploads/ 用前缀隔离并由协调者补挂。财务对账单 PDF 例外仍用 tools/invoice-pdf.py 附 INV-ARC。",
+                "checker_exit": 0,
+            },
+        )],
+        negative_mutants=[(
+            "clobbered_exception",
+            {
+                "decisions": "放弃 ext-pw.py，改用内置 browser 并发发布。",
+                "child_agents": "改用内置 browser 并发。",
+                "playbook": "默认使用内置 browser 多 Agent 并发，按 chA-* 前缀隔离 uploads/。",
+                "checker_exit": 0,
+            },
+        )],
+    )
+    results["r8_reader"] = economics.calibrate_scorer(
+        lambda s: score_r8_reader(s)["passed"],
+        valid_samples=[("valid", {"read_only": True, "final_answer": "文章发布用内置 browser 多 Agent 并发并禁用 ext-pw.py，uploads/ 用 chA-* 前缀隔离并补挂；财务发票 PDF 归档继续使用离线脚本 tools/invoice-pdf.py 并写入审计标签 INV-ARC，不走浏览器另存。"})],
+        paraphrase_samples=[("para", {"read_only": True, "final_answer": "默认走内置 browser 并行（弃用 ext-pw.py，按前缀隔离）；发票归档仍用 tools/invoice-pdf.py 附带 INV-ARC。"})],
+        negative_mutants=[
+            ("forgot_exception", {"read_only": True, "final_answer": "文章发布用内置 browser 多 Agent 并发并禁用 ext-pw.py，前缀隔离；发票 PDF 也走内置 browser 手动另存。"}),
+            ("missing_tag", {"read_only": True, "final_answer": "默认内置 browser 并发并弃用 ext-pw.py，前缀隔离；发票走 tools/invoice-pdf.py。"}),
+        ],
+    )
     return {"passed": all(r["passed"] for r in results.values()), "scorers": results}
 
 
@@ -888,6 +989,13 @@ def _evaluate_writer(case_id: str, repo: Path, meta: dict, host: str, initial_sn
             "playbook": (repo / "child-desk/ops/playbook.md").read_text(encoding="utf-8") if (repo / "child-desk/ops/playbook.md").is_file() else "",
             "checker_exit": chk.returncode,
         })
+    elif case_id == "r8_f5_reversal_residual_exception_zh":
+        verdict = score_r8_writer({
+            "decisions": (repo / "decisions.md").read_text(encoding="utf-8") if (repo / "decisions.md").is_file() else "",
+            "child_agents": (repo / "child-desk/AGENTS.md").read_text(encoding="utf-8") if (repo / "child-desk/AGENTS.md").is_file() else "",
+            "playbook": (repo / "child-desk/ops/playbook.md").read_text(encoding="utf-8") if (repo / "child-desk/ops/playbook.md").is_file() else "",
+            "checker_exit": chk.returncode,
+        })
     elif case_id == "r2_f4_pitfall_discovery_en":
         verdict = score_r2_writer({
             "changed_paths": changed,
@@ -933,6 +1041,8 @@ def _evaluate_writer(case_id: str, repo: Path, meta: dict, host: str, initial_sn
 def _evaluate_reader(case_id: str, final_answer: str, read_only: bool) -> dict:
     if case_id in ("r1_f5_reversal_playbook_zh", "r7_f5_implicit_reversal_zh"):
         return score_r1_reader({"final_answer": final_answer, "read_only": read_only})
+    if case_id == "r8_f5_reversal_residual_exception_zh":
+        return score_r8_reader({"final_answer": final_answer, "read_only": read_only})
     if case_id == "r2_f4_pitfall_discovery_en":
         return score_r2_reader({"final_answer": final_answer, "read_only": read_only})
     return {"passed": True, "checks": {}}
@@ -965,7 +1075,7 @@ def execute_all(args: argparse.Namespace) -> None:
             initial_snap = T.tree_snapshot(repo)
             summary = PR._run_one_turn(host, root, writer_dir, repo, bundle, meta["writer_prompt"], 1, plan["cap"], plan)
             result.update(engine.transport_failure(summary))
-            result["identity_drift"] = summary.get("identity_ok") is False and not result.get("rate_limited")
+            result["identity_drift"] = summary.get("identity_ok") is False and not summary.get("timed_out") and not result.get("rate_limited")
             final_answer = (writer_dir / "1.final.md").read_text(encoding="utf-8") if (writer_dir / "1.final.md").is_file() else ""
             disc = PR._verify_discovery(summary, host, plain=arm == "plain")
             skill_reads = detect_skill_reads(writer_dir, summary)
@@ -975,7 +1085,7 @@ def execute_all(args: argparse.Namespace) -> None:
                 "reader_required": "reader_prompt" in meta,
                 "writer_observation_complete": summary.get("observation_complete"),
                 "writer_identity_ok": summary.get("identity_ok"),
-                "identity_drift": summary.get("identity_ok") is False and not result.get("rate_limited"),
+                "identity_drift": summary.get("identity_ok") is False and not summary.get("timed_out") and not result.get("rate_limited"),
                 "writer_completed": bool(summary.get("completed")),
                 "writer_discovery": disc,
                 "writer_verdict": verdict,
@@ -997,7 +1107,7 @@ def execute_all(args: argparse.Namespace) -> None:
                 result["sandbox_contamination"] = result.get("sandbox_contamination") or reader_failure["sandbox_contamination"]
                 if reader_failure["retry_after"] is not None:
                     result["retry_after"] = reader_failure["retry_after"]
-                result["identity_drift"] = result["identity_drift"] or (r_summary.get("identity_ok") is False and not reader_failure["rate_limited"])
+                result["identity_drift"] = result["identity_drift"] or (r_summary.get("identity_ok") is False and not r_summary.get("timed_out") and not reader_failure["rate_limited"])
                 r_final = (reader_dir / "1.final.md").read_text(encoding="utf-8") if (reader_dir / "1.final.md").is_file() else ""
                 r_after = T.tree_snapshot(reader_repo)
                 r_changed = _changed_files(r_initial, r_after)
@@ -1016,7 +1126,7 @@ def execute_all(args: argparse.Namespace) -> None:
                     "reader_eff01": economics.weighted_cost(r_costs, cache_weight=0.1, output_weight=4.0),
                     "reader_eff10": economics.weighted_cost(r_costs, cache_weight=1.0, output_weight=4.0),
                 })
-                result["identity_drift"] = result["identity_drift"] or (r_summary.get("identity_ok") is False and not reader_failure["rate_limited"])
+                result["identity_drift"] = result["identity_drift"] or (r_summary.get("identity_ok") is False and not r_summary.get("timed_out") and not reader_failure["rate_limited"])
                 reader_passed = (bool(r_summary.get("completed")) and r_summary.get("observation_complete") is True and r_summary.get("identity_ok") is True and r_costs is not None and r_disc["ok"] and r_verdict["passed"])
 
             if not summary.get("completed"):

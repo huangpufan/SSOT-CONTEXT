@@ -448,6 +448,22 @@ def combine_usages(usages: list[dict[str, int] | None]) -> dict[str, int] | None
     return total
 
 
+def dsh_identity_matches(parsed_session, model, reasoning):
+    def model_matches(value):
+        return value == model or value.endswith("/" + model)
+
+    requested = parsed_session.get("native_models", [])
+    responses = parsed_session.get("native_response_models", [])
+    # Some DSH providers (e.g. agent-plan) populate native_models without a separate response.model field;
+    # require non-empty matching native_models, matching native_reasoning, and zero mismatched response models.
+    return (
+        bool(requested)
+        and all(model_matches(v) for v in requested)
+        and all(model_matches(v) for v in responses)
+        and parsed_session.get("native_reasoning") == [reasoning]
+    )
+
+
 def execute_turn(
     run_dir: Path,
     repo: Path,
@@ -596,14 +612,9 @@ def execute_turn(
     final_answer = stream_final_answer or parsed.get("final_text", "")
     (run_dir / f"{turn}.final.md").write_text(final_answer, encoding="utf-8")
 
-    def identity_matches(parsed_session):
-        def model_matches(value):
-            return value == model or value.endswith("/" + model)
-        requested = parsed_session.get("native_models", [])
-        responses = parsed_session.get("native_response_models", [])
-        return bool(requested and responses) and all(model_matches(v) for v in requested + responses) and parsed_session.get("native_reasoning") == [reasoning]
-
-    identity_ok = bool(parsed) and all(identity_matches(item) for item in [parsed, *subagent_parsed])
+    identity_ok = bool(parsed) and all(
+        dsh_identity_matches(item, model, reasoning) for item in [parsed, *subagent_parsed]
+    )
     rate_text = stderr if rc else ""
     rate_limited = bool(re.search(r"(?:\b429\b|rate[ -]?limit)", rate_text, re.I))
     retry_header = re.search(r"retry-after\s*:\s*([^\r\n]+)", rate_text, re.I)

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ssot-context",
-  "version": "5.27.0",
+  "version": "5.28.0",
   "description": "Small routed context and protected human decisions for development repositories and declared general spaces.",
   "author": {
     "name": "huangpufan",

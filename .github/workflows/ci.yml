@@ -59,6 +59,8 @@ jobs:
           python3 tests/test-precommit-hook.py
           python3 tests/test-backlinks.py
           python3 tests/test-claude-hook.py
+          python3 tests/test-codex-hook.py
+          python3 tests/test-session-audit.py
 
   mermaid-templates:
     name: parse template diagrams

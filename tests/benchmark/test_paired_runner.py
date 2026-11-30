@@ -165,6 +165,42 @@ class DshTransportTests(unittest.TestCase):
         })
         self.assertIsNone(dsh_transport.combine_usages([root_u, None]))
 
+    def test_dsh_identity_matches_handles_empty_or_mismatched_response_models(self):
+        base = {
+            "native_models": ["deepseek-v4.1-flash"],
+            "native_response_models": [],
+            "native_reasoning": ["medium"],
+        }
+        self.assertTrue(dsh_transport.dsh_identity_matches(base, "deepseek-v4.1-flash", "medium"))
+        self.assertTrue(
+            dsh_transport.dsh_identity_matches(
+                {**base, "native_response_models": ["agent-plan/deepseek-v4.1-flash"]},
+                "deepseek-v4.1-flash",
+                "medium",
+            )
+        )
+        self.assertFalse(
+            dsh_transport.dsh_identity_matches(
+                {**base, "native_response_models": ["gpt-6.2-astra"]},
+                "deepseek-v4.1-flash",
+                "medium",
+            )
+        )
+        self.assertFalse(
+            dsh_transport.dsh_identity_matches(
+                {**base, "native_models": []},
+                "deepseek-v4.1-flash",
+                "medium",
+            )
+        )
+        self.assertFalse(
+            dsh_transport.dsh_identity_matches(
+                {**base, "native_reasoning": ["high"]},
+                "deepseek-v4.1-flash",
+                "medium",
+            )
+        )
+
 
 class PairedRunnerTests(unittest.TestCase):
     def test_all_scorers_pass_zero_model_calibration(self):
