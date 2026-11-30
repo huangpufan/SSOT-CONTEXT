@@ -465,6 +465,24 @@ class SourceContract(unittest.TestCase):
         self.complete([self.readback("one")])
         self.assertEqual(self.status()["status"], "completed")
 
+    def test_missing_vs_unreadable_bound_owner_reconciliation_boundary(self):
+        path = self.export("original.json", [self.item()])
+        self.acquire(path, f"one={self.one}")
+        self.inspect()
+        # Missing unused owner is surfaced in unavailable_owners without blocking no-update
+        self.assertTrue(self.call("status")["unavailable_owners"][0]["missing"])
+        # Unreadable (non-missing) bound owner blocks no-update
+        self.one.mkdir()
+        self.assertEqual(self.call("status")["known_impacts"][0]["evidence"], ["unavailable"])
+        self.action("no-update", "a", "1", "--reason", "unreadable owner", code=2)
+        # Removing the unreadable directory and rebinding to a readable moved file allows explicit no-update completion
+        self.one.rmdir()
+        moved = self.root / "moved.md"
+        moved.write_text("# Moved owner\n")
+        self.call("bind", "--owner", f"one={moved}", "--reason", "authorized move")
+        self.inspect(retry=True)
+        self.assertEqual(self.action("no-update", "a", "1", "--reason", "no durable change")["status"], "completed")
+
     def test_withdrawn_state_and_readonly_history_inspect_do_not_mutate_state_on_error(self):
         # 1. Withdrawn state must stay byte-identical when subsequent commands are rejected.
         path = self.export("original.json", [self.item()])

@@ -69,25 +69,25 @@ resolve_abs_path() {
   fi
 }
 
-# Canonicalize SSOT_TARGET relative to REPO_ROOT; fail loudly if it points outside the repo.
-if [[ "$SSOT_TARGET" == /* ]]; then
-  ssot_abs="$(resolve_abs_path "$SSOT_TARGET")"
-  if [[ "$ssot_abs" == "$REPO_ROOT_REAL" ]]; then
-    SSOT_TARGET="."
-  elif [[ "$ssot_abs" == "$REPO_ROOT_REAL/"* ]]; then
-    SSOT_TARGET="${ssot_abs#"$REPO_ROOT_REAL"/}"
-  elif [[ "$SSOT_TARGET" == "$REPO_ROOT" ]]; then
-    SSOT_TARGET="."
-  elif [[ "$SSOT_TARGET" == "$REPO_ROOT/"* ]]; then
-    SSOT_TARGET="${SSOT_TARGET#"$REPO_ROOT"/}"
-  else
-    echo "ssot-precommit: SSOT_DIR '$SSOT_TARGET' is outside repository root '$REPO_ROOT'" >&2
+# Resolve symlinks for both relative and absolute targets, including missing leaves.
+ssot_abs="$(readlink -m -- "$SSOT_TARGET")"
+if [[ "$ssot_abs" != "$REPO_ROOT_REAL" && "$ssot_abs" != "$REPO_ROOT_REAL/"* ]]; then
+  echo "ssot-precommit: SSOT_DIR '$SSOT_TARGET' is outside repository root '$REPO_ROOT'" >&2
+  exit 2
+fi
+ssot_lexical="$(readlink -ms -- "$SSOT_TARGET")"
+if [[ "$ssot_lexical" != "$REPO_ROOT_REAL" && "$ssot_lexical" != "$REPO_ROOT_REAL/"* ]]; then
+  echo "ssot-precommit: SSOT_DIR '$SSOT_TARGET' is outside repository root '$REPO_ROOT'" >&2
+  exit 2
+fi
+SSOT_TARGET="${ssot_lexical#"$REPO_ROOT_REAL"/}"
+[[ "$SSOT_TARGET" != "$REPO_ROOT_REAL" ]] || SSOT_TARGET=.
+if [[ -d "$SSOT_TARGET" ]]; then
+  entry_abs="$(readlink -m -- "$SSOT_TARGET/README.md")"
+  if [[ "$entry_abs" != "$REPO_ROOT_REAL" && "$entry_abs" != "$REPO_ROOT_REAL/"* ]]; then
+    echo "ssot-precommit: SSOT entry is outside repository root" >&2
     exit 2
   fi
-fi
-if [[ "$SSOT_TARGET" == ".." || "$SSOT_TARGET" == ../* || "$SSOT_TARGET" == */../* || "$SSOT_TARGET" == */.. ]]; then
-  echo "ssot-precommit: SSOT_DIR '$SSOT_TARGET' must stay inside repository root '$REPO_ROOT'" >&2
-  exit 2
 fi
 
 is_format4_readme_stream() {
@@ -139,6 +139,16 @@ if [[ "$ALWAYS" == "1" ]]; then
   should_check=1
 fi
 
+# Capture first so Git failures cannot disappear in process substitution.
+DIFF_FILE="$(mktemp)"
+# shellcheck disable=SC2317
+cleanup_diff() { rm -f "$DIFF_FILE"; }
+trap cleanup_diff EXIT
+if ! git diff --cached --name-status -z -M -- > "$DIFF_FILE"; then
+  echo 'ssot-precommit: cannot inspect staged changes' >&2
+  exit 2
+fi
+
 # Inspect staged changes: trigger on SSOT/ paths, any .md file, or any delete/rename/typechange.
 # git diff --cached works on both normal commits and unborn HEAD (initial commit).
 while IFS= read -r -d '' status; do
@@ -164,7 +174,7 @@ while IFS= read -r -d '' status; do
       fi
     done
   fi
-done < <(git diff --cached --name-status -z -M -- 2>/dev/null || true)
+done < "$DIFF_FILE"
 
 [[ "$should_check" -eq 1 ]] || exit 0
 
@@ -274,6 +284,10 @@ if [[ "$need_snapshot" -eq 0 && -n "${GIT_INDEX_FILE:-}" ]]; then
 fi
 
 if [[ "$need_snapshot" -eq 0 ]]; then
+  if ! git diff --name-status -z -M -- > "$DIFF_FILE"; then
+    echo 'ssot-precommit: cannot inspect working tree changes' >&2
+    exit 2
+  fi
   while IFS= read -r -d '' status; do
     IFS= read -r -d '' path1 || break
     path2=""
@@ -288,7 +302,7 @@ if [[ "$need_snapshot" -eq 0 ]]; then
       need_snapshot=1
       break
     fi
-  done < <(git diff --name-status -z -M -- 2>/dev/null || true)
+  done < "$DIFF_FILE"
 fi
 
 # Any untracked non-ignored file anywhere in the repo could satisfy a staged Format-4 external link.
@@ -300,6 +314,7 @@ fi
 
 STAGE_DIR=""
 cleanup() {
+  cleanup_diff
   [[ -z "$STAGE_DIR" ]] || rm -rf -- "$STAGE_DIR"
 }
 trap cleanup EXIT

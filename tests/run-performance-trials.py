@@ -228,22 +228,21 @@ def record_native(run_dir, turn, summary, home=None):
 
 
 def sandbox(root, repo):
-    empty = root / "empty"
-    empty.mkdir(exist_ok=True)
-    blank = root / "blank"
-    blank.write_text("")
-    home = Path.home()
-    codex_home = Path(os.environ.get("CODEX_HOME", str(home / ".codex")))
-    command = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev",
-               "--bind", "/tmp", "/tmp", "--bind", str(root), str(root),
-               "--bind", str(codex_home), str(codex_home)]
-    global_doc = (codex_home / "AGENTS.md").resolve()
-    if global_doc.exists():
-        command += ["--ro-bind", str(blank), str(global_doc)]
-    for path in (codex_home / "skills", codex_home / "plugins",
-                 codex_home / "memories", home / ".agents/skills"):
-        if path.exists():
-            command += ["--ro-bind", str(empty), str(path)]
+    """Provide a private home and temporary directory for each legacy attempt."""
+    private = root / "private-sandbox"
+    private.mkdir(parents=True, exist_ok=True)
+    home = private / "codex-home"
+    home.mkdir(exist_ok=True)
+    temp = private / "tmp"
+    temp.mkdir(exist_ok=True)
+    command = ["bwrap", "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/",
+               "--tmpfs", "/home", "--tmpfs", "/root", "--tmpfs", "/tmp", "--tmpfs", "/var/tmp",
+               "--proc", "/proc", "--dev", "/dev", "--bind", str(repo), str(repo),
+               "--bind", str(private), str(private), "--setenv", "HOME", str(private),
+               "--setenv", "TMPDIR", str(temp), "--setenv", "CODEX_HOME", str(home)]
+    auth = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "auth.json"
+    if auth.exists():
+        command += ["--ro-bind", str(auth), str(home / "auth.json")]
     return command + ["--chdir", str(repo), "--"]
 
 
@@ -308,7 +307,9 @@ def run(root, arm, case, turn, cap, model=None):
                   + "\n用户任务：\n" + PROMPTS[case])
     else:
         prompt = WARM_PROMPT
-    summary = execute_turn(root, run_dir, repo, prompt, turn, cap, model=model)
+    command = sandbox(run_dir, repo)
+    command[-1:-1] = ["--ro-bind", str(bundle), str(bundle)]
+    summary = execute_turn(root, run_dir, repo, prompt, turn, cap, model=model, sandbox_command=command)
     print(json.dumps({"arm": arm, "case": case, "turn": turn, **summary}, ensure_ascii=False), flush=True)
     if summary["returncode"] or not summary["completed"]:
         raise RuntimeError("Trial incomplete; retain its evidence and diagnose before continuing")
@@ -316,14 +317,14 @@ def run(root, arm, case, turn, cap, model=None):
 
 def execute_turn(root, run_dir, repo, prompt, turn, cap, sandbox_command=None,
                  codex_home=None, capture_checkpoints=True, interrupt_when=None, model=None,
-                 allow_no_git=False, installed_mode=False, launch_dir=None):
+                 allow_no_git=False, installed_mode=False, launch_dir=None, reasoning=REASONING):
     """Shared native transport for the historical trials and reading benchmark."""
     model = requested_model(model)
     repo = repo.resolve()
     launch_dir = (launch_dir or repo).resolve()
     if not launch_dir.is_dir() or not launch_dir.is_relative_to(repo):
         raise ValueError("launch directory must be inside the observed workspace")
-    command = (sandbox_command or sandbox(root, repo)) + [shutil.which("codex"), "exec"]
+    command = (sandbox_command or sandbox(run_dir, repo)) + [shutil.which("codex"), "exec"]
     if turn > 1:
         command += ["resume"]
     if allow_no_git:
@@ -331,7 +332,7 @@ def execute_turn(root, run_dir, repo, prompt, turn, cap, sandbox_command=None,
     command += ["--ignore-user-config", "--ignore-rules", "-m", model]
     if not installed_mode:
         command += ["-c", "project_doc_max_bytes=0"]
-    command += ["-c", f'model_reasoning_effort="{REASONING}"',
+    command += ["-c", f'model_reasoning_effort="{reasoning}"',
                 "-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"',
                 "--disable", "multi_agent", "--json"]
     if turn == 1:
@@ -401,7 +402,11 @@ def execute_turn(root, run_dir, repo, prompt, turn, cap, sandbox_command=None,
     native_completed = any(e.get("type") == "turn.completed" for e in events)
     observation_complete = not observation_errors and not any(v.get("kind") == "unavailable"
         for tree in (tree_before, tree_after) for v in tree.values())
-    summary = {"requested_model": model, "requested_reasoning": REASONING,
+    rate_text = (run_dir / f"{turn}.stderr").read_text(encoding="utf-8", errors="replace") if code else ""
+    rate_limited = bool(re.search(r"(?:\b429\b|rate[ -]?limit)", rate_text, re.I))
+    retry_header = re.search(r"retry-after\s*:\s*([^\r\n]+)", rate_text, re.I)
+    summary = {"http_status": 429 if rate_limited else None, "retry_after": retry_header.group(1).strip() if retry_header else None,
+               "requested_model": model, "requested_reasoning": reasoning,
                "allow_no_git": allow_no_git, "installed_mode": installed_mode,
                "workspace_root": str(repo), "launch_dir": str(launch_dir),
                "seconds": round(time.monotonic() - started, 3),
@@ -429,8 +434,9 @@ def execute_turn(root, run_dir, repo, prompt, turn, cap, sandbox_command=None,
         summary["observation_complete"] = False
         summary["completed"] = False
     summary["model_identity_verified"] = summary.get("native_models") == [model]
-    summary["reasoning_identity_verified"] = summary.get("native_reasoning") == [REASONING]
-    summary["native_identity_state"] = native_identity_state(summary, model)
+    summary["reasoning_identity_verified"] = summary.get("native_reasoning") == [reasoning]
+    summary["native_identity_state"] = native_identity_state(summary, model, reasoning)
+    summary["identity_ok"] = summary["native_identity_state"] is None
     if summary["native_identity_state"]:
         summary["completed"] = False  # All callers stop before another billable dependent turn.
     save(run_dir / f"{turn}.summary.json", summary)

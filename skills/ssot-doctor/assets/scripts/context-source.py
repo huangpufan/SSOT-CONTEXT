@@ -266,8 +266,6 @@ def import_source(args, state):
     if state is None:
         state = {"schema": 1, "source_id": source_id, "scope": scope,
                  "source_status": "active", "owners": {}, "items": {}, "receipts": {}}
-    if state.get("source_status") == "withdrawn":
-        raise ValueError("source use was withdrawn; further import is disabled")
     if state["source_id"] != source_id or state["scope"] != scope:
         raise ValueError("source identity/scope differs from this state; reconcile explicitly")
     bind_owners(state, args.owner)

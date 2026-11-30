@@ -42,6 +42,15 @@ class TestSSOTBacklinks(unittest.TestCase):
             text=True,
         )
 
+    def test_backlinks_invalid_cjk_arguments(self):
+        for json_mode in (False, True):
+            prefix = ['--json'] if json_mode else []
+            for args in (['--source', '../不存在.md', 'target.md'],
+                         ['--source', 'SSOT/README.md', '../不存在.md']):
+                result = self.run_cli(*prefix, *args)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertNotIn('Traceback', result.stderr + result.stdout)
+
     def test_relative_links_fragments_refdefs_and_same_basenames(self):
         (self.root / "SSOT" / "README.md").write_text(
             "---\nssot_format: 4\nlanguage: en\n---\n\n"

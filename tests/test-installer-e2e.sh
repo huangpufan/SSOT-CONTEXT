@@ -7,8 +7,18 @@ PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 INSTALLER="$PROJECT_ROOT/install.sh"
 PASS=0
 FAIL=0
-WORK_ROOT="$(mktemp -d)"
-trap 'rm -rf "$WORK_ROOT"' EXIT
+if ! WORK_ROOT="$(mktemp -d)" || [[ -z "$WORK_ROOT" || ! -d "$WORK_ROOT" ]]; then
+  echo "failed to create temporary directory" >&2
+  exit 1
+fi
+cleanup_fixtures() {
+  local status=$?
+  trap - EXIT
+  find "$WORK_ROOT" -type d -exec chmod u+rwx {} + 2>/dev/null || true
+  rm -rf -- "$WORK_ROOT" || true
+  exit "$status"
+}
+trap cleanup_fixtures EXIT
 
 pass() { echo "  ok   : $1"; PASS=$((PASS+1)); }
 fail() { echo "  FAIL : $1"; FAIL=$((FAIL+1)); }
@@ -1707,6 +1717,58 @@ if [[ $S47_RC -eq 0 ]] &&
   pass "scenario47: cross-scope/cross-agent duplicate install warns read-only and preserves existing copy"
 else
   fail "scenario47: expected duplicate installation warning (rc=$S47_RC, out=$S47_OUT)"
+fi
+
+# Both harnesses must stop before using an invalid temporary directory.
+for harness in "$PROJECT_ROOT/tests/test-bundle-shape.sh" "$PROJECT_ROOT/tests/test-installer-e2e.sh"; do
+  if TMPDIR="$WORK_ROOT/nonexistent" bash "$harness" >"$WORK_ROOT/bad-tmp.log" 2>&1; then
+    fail "$(basename "$harness"): invalid TMPDIR unexpectedly succeeded"
+  elif grep -q 'failed to create temporary directory' "$WORK_ROOT/bad-tmp.log"; then
+    pass "$(basename "$harness"): invalid TMPDIR fails cleanly"
+  else
+    fail "$(basename "$harness"): invalid TMPDIR did not report failure"
+  fi
+done
+
+# Exercise rejection and byte preservation for every malformed marker shape.
+if python3 -B - "$INSTALLER" "$PROJECT_ROOT" "$WORK_ROOT" <<'PYTEST'
+import os, pathlib, subprocess, sys
+installer, root, tmp = sys.argv[1:]
+env = dict(os.environ, SOURCE_DIR=root)
+p = pathlib.Path(tmp) / "marker-parity.md"
+b, e = b"<!-- SSOT-CONTEXT:BEGIN -->", b"<!-- SSOT-CONTEXT:END -->"
+for data in (b"no markers", b, e, e+b"\n"+b, b+b"\n"+b+b"\n"+e,
+             b+b"\n<!-- SSOT-SKILL:END -->", b+b" broken", b+b"\n"+e+b"\n\xff"):
+    p.write_bytes(data)
+    for flag in ("--check-block", "--sync-block"):
+        result = subprocess.run(["bash", installer, flag, str(p)], env=env, capture_output=True)
+        assert result.returncode != 0, (flag, data, result.stdout)
+        assert p.read_bytes() == data
+for lang in ("en", "zh"):
+    for template in ("adapter-thin.md", "context-adapter.md"):
+        text = (pathlib.Path(root)/"skills/ssot-bootstrap/assets/templates"/lang/template).read_bytes()
+        block = text[text.index(b):text.index(e)+len(e)].replace(b"ENTRY", b"INDEX.md")
+        for nl in (b"\n", b"\r\n"):
+            p.write_bytes(b"Prefix"+nl+block.replace(b"\n", nl)+nl+b"Suffix")
+            assert subprocess.run(["bash", installer, "--check-block", str(p)], env=env, capture_output=True).returncode == 0
+            stale = b"Prefix"+nl+b+nl+b"## SSOT workflow"+nl+b"Stale"+nl+e+nl+b"Suffix"
+            p.write_bytes(stale)
+            assert subprocess.run(["bash", installer, "--sync-block", str(p)], env=env, capture_output=True).returncode == 0
+            data = p.read_bytes()
+            assert data.startswith(b"Prefix"+nl) and data.endswith(nl+b"Suffix")
+# The END line separator belongs to the untouched suffix, even if it differs.
+p.write_bytes(b"Prefix\r\n"+b+b"\nold\n"+e+b"\r\nSuffix")
+assert subprocess.run(["bash", installer, "--sync-block", str(p)], env=env, capture_output=True).returncode == 0
+assert p.read_bytes().startswith(b"Prefix\r\n") and p.read_bytes().endswith(e+b"\r\nSuffix")
+# A managed END itself can also be the unterminated last line.
+p.write_bytes(b+b"\nold\n"+e)
+assert subprocess.run(["bash", installer, "--sync-block", str(p)], env=env, capture_output=True).returncode == 0
+assert p.read_bytes().endswith(e)
+PYTEST
+then
+  pass "managed marker parity and byte preservation"
+else
+  fail "managed marker parity and byte preservation"
 fi
 
 echo "=== RESULT: pass=$PASS fail=$FAIL ==="

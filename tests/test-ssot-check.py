@@ -107,7 +107,9 @@ class CheckerTest(unittest.TestCase):
     def tearDown(self):
         for directory, _, files in os.walk(self.repo):
             for name in files:
-                os.chmod(os.path.join(directory, name), 0o644)
+                path = os.path.join(directory, name)
+                if not os.path.islink(path):
+                    os.chmod(path, 0o644)
         self.tmp.cleanup()
 
     def write(self, relative, content, mode="w", encoding="utf-8"):
@@ -2125,6 +2127,52 @@ class CheckerTest(unittest.TestCase):
             "| INV-01 | product promise | Rule | `[fake][r]` | candidate | tests |\n\n[r]: architecture.md#failure-and-recovery"
         )
         self.assert_error("invariant INV-01 needs a link to where it is explained")
+
+    def test_instruction_marker_failures_and_current_templates(self):
+        self.valid()
+        path = os.path.join(self.repo, "AGENTS.md")
+        begin = "<!-- SSOT-CONTEXT:BEGIN -->"
+        end = "<!-- SSOT-CONTEXT:END -->"
+        legacy_end = "<!-- SSOT-SKILL:END -->"
+        for block in (begin, end, end + "\n" + begin, begin + "\n" + begin + "\n" + end,
+                      begin + "\n" + legacy_end, "<!-- SSOT-CONTEXT:BEGIN --> broken"):
+            with self.subTest(block=block):
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(block)
+                self.assertIn("invalid markers", self.assert_clean())
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("ordinary instructions\n")
+        self.assertNotIn("managed block", self.assert_clean())
+        for lang in ("en", "zh"):
+            for template in ("adapter-thin.md", "context-adapter.md"):
+                source = os.path.join(os.path.dirname(CHECKER), "../../../ssot-bootstrap/assets/templates", lang, template)
+                with open(source, encoding="utf-8") as handle:
+                    text = handle.read()
+                block = text[text.index(begin):text.index(end) + len(end)].replace("ENTRY", "INDEX.md")
+                for newline in ("\n", "\r\n"):
+                    with self.subTest(lang=lang, template=template, newline=repr(newline)):
+                        with open(path, "wb") as handle:
+                            handle.write(block.replace("\n", newline).encode())
+                        self.assertNotIn("managed block", self.assert_clean())
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(begin + "\nssot_format: 5\n" + end)
+        self.assertIn("comparison incomplete", self.assert_clean())
+        # A separately installed checker with no comparison templates must say so.
+        isolated = os.path.join(self.repo, "isolated", "ssot-doctor", "assets", "scripts")
+        os.makedirs(isolated)
+        with open(CHECKER, "rb") as source, open(os.path.join(isolated, "ssot-check.py"), "wb") as copy:
+            copy.write(source.read())
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(begin + "\nstale\n" + end)
+        result = subprocess.run([sys.executable, os.path.join(isolated, "ssot-check.py"), self.ssot],
+                                capture_output=True, text=True, cwd=self.repo)
+        self.assertIn("comparison incomplete", result.stdout)
+        os.unlink(path)
+        with tempfile.TemporaryDirectory() as outside:
+            os.symlink(os.path.join(outside, "missing.md"), path)
+            result = subprocess.run([sys.executable, CHECKER, self.ssot], capture_output=True, text=True, cwd=self.repo)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("comparison incomplete", result.stdout)
 
     def test_instruction_block_crlf_and_zh_ascii_parens_format5_parity(self):
         self.valid()

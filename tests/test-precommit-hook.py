@@ -322,6 +322,28 @@ class PrecommitHookTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertTrue(marker.exists(), "SSOT_DIR with trailing slash should still trigger on files inside SSOT/")
 
+    def test_precommit_git_diff_failure_blocks(self):
+        wrapper_dir = Path(self.tmp.name) / 'fake-bin'
+        wrapper_dir.mkdir()
+        real_git = shutil.which('git')
+        wrapper = wrapper_dir / 'git'
+        wrapper.write_text('#!/bin/sh\nif [ "$1" = diff ]; then exit 19; fi\nexec "' + real_git + '" "$@"\n')
+        wrapper.chmod(0o755)
+        result = subprocess.run([str(self.standalone)], cwd=self.repo,
+                                env={**self.env, 'PATH': str(wrapper_dir) + os.pathsep + os.environ['PATH']},
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('cannot inspect staged changes', result.stderr)
+
+    def test_precommit_symlink_outside_rejected(self):
+        outside = Path(self.tmp.name) / 'outside.md'
+        outside.write_text('# Outside')
+        link = self.repo / 'escape.md'
+        link.symlink_to(outside)
+        result = subprocess.run([str(self.standalone)], cwd=self.repo,
+                                env={**self.env, 'SSOT_DIR': 'escape.md'}, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_missing_python3_respects_strict_flag(self):
         # Build a minimal PATH directory with git/bash/coreutils but NO python3.
         no_py_bin = Path(self.tmp.name) / "no-python-bin"

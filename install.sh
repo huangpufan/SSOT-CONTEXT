@@ -1242,7 +1242,7 @@ resolve_block_target() {
 extract_file_block() {
   local file="$1"
   awk '
-    { sub(/\r$/, "") }
+    { sub(/\r$/, ""); if ($0 ~ /SSOT-(CONTEXT|SKILL):/) markers++ }
     $0 ~ /^<!-- SSOT-(CONTEXT|SKILL):BEGIN -->$/ {
       starts++
       if (starts == 1) {
@@ -1262,7 +1262,7 @@ extract_file_block() {
       }
     }
     END {
-      if (starts != 1 || ends != 1 || active || mismatch || order_err) exit 1
+      if (markers != 2 || starts != 1 || ends != 1 || active || mismatch || order_err) exit 1
       printf "%s", block
     }
   ' "$file"
@@ -1597,6 +1597,10 @@ prepare_block_check() {
   LOCAL_BLOCK_ALT_VERS=()
   BLOCK_REAL_TARGET="$(resolve_block_target "$ARG_BLOCK_FILE")"
 
+  if ! iconv -f UTF-8 -t UTF-8 "$BLOCK_REAL_TARGET" >/dev/null 2>&1; then
+    err "instruction file is not valid UTF-8: $ARG_BLOCK_FILE"
+    return 1
+  fi
   if ! BLOCK_CURRENT="$(extract_file_block "$BLOCK_REAL_TARGET")"; then
     err "invalid or missing SSOT managed markers in $ARG_BLOCK_FILE (expected one ordered <!-- SSOT-CONTEXT:BEGIN --> ... <!-- SSOT-CONTEXT:END --> pair)"
     return 1
@@ -1755,7 +1759,10 @@ run_sync_block() {
   cp -p "$BLOCK_REAL_TARGET" "$BLOCK_SYNC_TMP"
   printf '%s\n' "$BLOCK_EXPECTED" > "$BLOCK_PAYLOAD_TMP"
 
-  SSOT_BLOCK_PAYLOAD="$BLOCK_PAYLOAD_TMP" awk '
+  local last_line final_newline
+  last_line="$(awk 'END {print NR}' "$BLOCK_REAL_TARGET")"
+  final_newline="$(tail -c 1 "$BLOCK_REAL_TARGET" | wc -l)"
+  SSOT_BLOCK_PAYLOAD="$BLOCK_PAYLOAD_TMP" awk -v last="$last_line" -v final="$final_newline" '
     BEGIN {
       payload = ENVIRON["SSOT_BLOCK_PAYLOAD"]
     }
@@ -1768,18 +1775,21 @@ run_sync_block() {
       replaced = 1
       eol = ($0 ~ /\r$/) ? "\r" : ""
       while ((getline pline < payload) > 0) {
-        print pline eol
+        if (have) print pending eol
+        pending = pline
+        have = 1
       }
       close(payload)
       next
     }
     in_block {
       if (clean ~ /^<!-- SSOT-(CONTEXT|SKILL):END -->$/) {
+        printf "%s%s%s", pending, ($0 ~ /\r$/) ? "\r" : "", (NR == last && !final) ? "" : ORS
         in_block = 0
       }
       next
     }
-    { print }
+    { printf "%s%s", $0, (NR == last && !final) ? "" : ORS }
     END { if (!replaced || in_block) exit 1 }
   ' "$BLOCK_REAL_TARGET" > "$BLOCK_SYNC_TMP" || die "failed to assemble synced instruction file for $ARG_BLOCK_FILE"
 

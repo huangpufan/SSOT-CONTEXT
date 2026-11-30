@@ -367,7 +367,8 @@ def parse_dsh_session_events(events: list[dict]) -> dict:
                 "turn": data.get("turn"),
                 "step": data.get("step"),
                 "name": data.get("name"),
-                "arguments": str(data.get("arguments", ""))[:600],
+                "arguments": data.get("arguments", ""),
+                "id": data.get("id") or data.get("call_id") or data.get("toolCallId"),
             })
         elif etype == "tool/result" and isinstance(data, dict):
             msg = data.get("message")
@@ -484,6 +485,9 @@ def execute_turn(
     ):
         if key in os.environ:
             child_env[key] = os.environ[key]
+    private_tmp = dsh_home / "tmp"
+    private_tmp.mkdir(parents=True, exist_ok=True)
+    child_env["TMPDIR"] = str(private_tmp)
     child_env["HOME"] = str(dsh_home)
     child_env["DSH_HOME"] = str(dsh_home)
     child_env["DSH_AGENTS_HOME"] = str(agents_home)
@@ -592,7 +596,21 @@ def execute_turn(
     final_answer = stream_final_answer or parsed.get("final_text", "")
     (run_dir / f"{turn}.final.md").write_text(final_answer, encoding="utf-8")
 
+    def identity_matches(parsed_session):
+        def model_matches(value):
+            return value == model or value.endswith("/" + model)
+        requested = parsed_session.get("native_models", [])
+        responses = parsed_session.get("native_response_models", [])
+        return bool(requested and responses) and all(model_matches(v) for v in requested + responses) and parsed_session.get("native_reasoning") == [reasoning]
+
+    identity_ok = bool(parsed) and all(identity_matches(item) for item in [parsed, *subagent_parsed])
+    rate_text = stderr if rc else ""
+    rate_limited = bool(re.search(r"(?:\b429\b|rate[ -]?limit)", rate_text, re.I))
+    retry_header = re.search(r"retry-after\s*:\s*([^\r\n]+)", rate_text, re.I)
     summary = {
+        "http_status": 429 if rate_limited else None,
+        "retry_after": retry_header.group(1).strip() if retry_header else None,
+        "identity_ok": identity_ok,
         "host": "dsh",
         "requested_provider": provider,
         "requested_model": model,
@@ -601,7 +619,7 @@ def execute_turn(
         "timed_out": timed_out,
         "seconds": elapsed,
         "session_id": parsed.get("session_id") or stream_session_id,
-        "completed": (rc == 0) and not timed_out and bool(parsed.get("native_completed")),
+        "completed": (rc == 0) and not timed_out and bool(parsed.get("native_completed")) and identity_ok,
         "stream_final_reason": stream_final_reason,
         "native_completed": bool(parsed.get("native_completed")),
         "native_providers": parsed.get("native_providers", []),

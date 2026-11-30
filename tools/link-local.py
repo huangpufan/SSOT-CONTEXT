@@ -82,7 +82,7 @@ def acquire_base_locks(bases, token):
                 ) from None
             try:
                 with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-                    handle.write(f'link-local.py PID: {os.getpid()}\n{token}\n')
+                    json.dump({'pid': os.getpid(), 'token': token}, handle)
             except BaseException:
                 with contextlib.suppress(OSError):
                     lock.unlink()
@@ -95,10 +95,10 @@ def acquire_base_locks(bases, token):
         for lock in reversed(acquired):
             try:
                 if lock.is_file() and not lock.is_symlink():
-                    lines = lock.read_text(encoding='utf-8').splitlines()
-                    if len(lines) >= 2 and lines[1] == token:
+                    metadata = json.loads(lock.read_text(encoding='utf-8'))
+                    if metadata.get('token') == token:
                         lock.unlink()
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 release_errors.append(f'{lock}: {exc}')
         if release_errors:
             raise OSError('Could not release installer lock(s): ' + '; '.join(release_errors))
@@ -111,15 +111,23 @@ def tracked_skill_directories(base, names):
     env = {k: v for k, v in os.environ.items() if k not in GIT_ROUTING_ENV}
     env.update(GIT_OPTIONAL_LOCKS='0', GIT_NO_LAZY_FETCH='1')
     try:
+        probe = subprocess.run(
+            ['git', '-C', str(base), 'rev-parse', '--is-inside-work-tree'],
+            env=env, capture_output=True, check=False,
+        )
+        if probe.returncode != 0:
+            if b'not a git repository' in probe.stderr.lower():
+                return []
+            raise ValueError(f'Cannot determine Git state for {base}')
         res = subprocess.run(
             ['git', '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=off',
              '-C', str(base), 'ls-files', '-z', '--', *names],
             env=env, capture_output=True, check=False,
         )
-    except FileNotFoundError:
-        return []
+    except FileNotFoundError as exc:
+        raise ValueError('Git is required to protect tracked skill directories') from exc
     if res.returncode != 0:
-        return []
+        raise ValueError(f'Cannot inspect Git tracked files in {base}')
     tracked = set()
     for rec in res.stdout.decode('utf-8', 'surrogateescape').split('\0'):
         if rec:

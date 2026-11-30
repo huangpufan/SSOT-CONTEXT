@@ -1631,15 +1631,13 @@ def check_gitignored_links(report, ssot_dir, local_links, entry=None, missing_li
 def extract_managed_block(text):
     norm = text.replace("\r\n", "\n")
     m = list(BLOCK_MARK_RE.finditer(norm))
-    if len(m) != 2 or m[0].group(2) != "BEGIN" or m[1].group(2) != "END" or m[0].group(1) != m[1].group(1):
+    if len(m) != 2 or len(re.findall(r"SSOT-(?:CONTEXT|SKILL):", norm)) != 2 or m[0].group(2) != "BEGIN" or m[1].group(2) != "END" or m[0].group(1) != m[1].group(1):
         return None, False
     return norm[m[0].start():m[1].end()], m[0].group(1) == "SKILL"
 
 
 def check_instruction_blocks(report, root):
     tpl_root = normpath(join(dirname(real_path(__file__)), "..", "..", "..", "ssot-bootstrap", "assets", "templates"))
-    if not isdir(tpl_root):
-        return
     def is_zh(s):
         probe = s
         if "ssot_format: 5" in probe:
@@ -1651,14 +1649,18 @@ def check_instruction_blocks(report, root):
     checked = set()
     for name in INSTRUCTION_FILES:
         path = join(root, name)
-        if not isfile(path):
-            continue
         real = real_path(path)
-        if real in checked or not inside(real, root):
+        if lexists(path) and not inside(real, root):
+            report.add("INFO", path, None, "managed block comparison incomplete: instruction symlink outside root")
+            continue
+        if not isfile(path) or real in checked:
             continue
         checked.add(real)
-        cur, legacy = extract_managed_block(read_text(path))
+        text = read_text(path)
+        cur, legacy = extract_managed_block(text)
         if not cur:
+            if "SSOT-CONTEXT:" in text or "SSOT-SKILL:" in text:
+                report.add("INFO", path, None, "invalid markers: malformed, unclosed, reversed, duplicate or mixed managed block")
             continue
         lang, fmt5 = ("zh" if is_zh(cur) else "en"), ("ssot_format: 5" in cur)
         tpl = "context-adapter.md" if fmt5 else "adapter-thin.md"
@@ -1666,6 +1668,7 @@ def check_instruction_blocks(report, root):
         tpl_path = lt if isfile(lt) else (ft if isfile(ft) else None)
         exp, _ = extract_managed_block(read_text(tpl_path)) if tpl_path else (None, False)
         if not exp:
+            report.add("INFO", path, None, "managed block comparison incomplete: missing or malformed template")
             continue
         if tpl_path == ft and ("zh" if is_zh(exp) else "en") != lang:
             report.add("INFO", path, None, f"managed block is {lang} while installed templates are {'zh' if is_zh(exp) else 'en'}; run the SSOT-CONTEXT installer with --check-block --lang {lang} to verify against {lang} templates")
@@ -1674,6 +1677,7 @@ def check_instruction_blocks(report, root):
             hit = F5_ENTRY_RE.search(cur)
             entry = (hit.group(1) or hit.group(2)).strip() if hit else ""
             if not entry or "ENTRY" not in exp:
+                report.add("INFO", path, None, "managed block comparison incomplete: ENTRY missing from block or template")
                 continue
             exp = exp.replace("ENTRY", entry)
         if cur != exp:

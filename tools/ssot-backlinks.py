@@ -579,7 +579,7 @@ def find_backlinks(root: Path, sources: list[str], targets: list[str]):
                 seen_targets.add(nt)
                 norm_targets.append(nt)
         except ValueError as exc:
-            invalid_targets.append({"input": t.encode("utf-8", "backslashreplace").decode("ascii"), "error": str(exc).encode("utf-8", "backslashreplace").decode("ascii")})
+            invalid_targets.append({"input": t.encode("utf-8", "backslashreplace").decode("utf-8"), "error": str(exc).encode("utf-8", "backslashreplace").decode("utf-8")})
 
     invalid_sources = []
     norm_sources = []
@@ -591,7 +591,7 @@ def find_backlinks(root: Path, sources: list[str], targets: list[str]):
                 seen_sources.add(ns)
                 norm_sources.append(ns)
         except ValueError as exc:
-            invalid_sources.append({"input": s.encode("utf-8", "backslashreplace").decode("ascii"), "error": str(exc).encode("utf-8", "backslashreplace").decode("ascii")})
+            invalid_sources.append({"input": s.encode("utf-8", "backslashreplace").decode("utf-8"), "error": str(exc).encode("utf-8", "backslashreplace").decode("utf-8")})
 
     by_target = {t: [] for t in norm_targets}
     scanned_sources = []

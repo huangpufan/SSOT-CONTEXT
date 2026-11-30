@@ -24,6 +24,20 @@ class LocalLinks(unittest.TestCase):
                 (parent / name / 'SKILL.md').write_text(f'---\nname: {name}\n---\n')
         (self.base / 'unrelated.txt').write_text('keep')
 
+    def test_local_lock_newline_token_release(self):
+        with links.acquire_base_locks([self.base], 'backup\npath'):
+            self.assertTrue((self.base / '.ssot-skill-lock').exists())
+        self.assertFalse((self.base / '.ssot-skill-lock').exists())
+
+    def test_local_git_failure_is_closed(self):
+        with patch.object(links.subprocess, 'run', side_effect=FileNotFoundError):
+            with self.assertRaises(ValueError):
+                links.tracked_skill_directories(self.base, ['ssot-preflight'])
+        result = links.subprocess.CompletedProcess([], 1, b'', b'permission denied')
+        with patch.object(links.subprocess, 'run', return_value=result):
+            with self.assertRaises(ValueError):
+                links.tracked_skill_directories(self.base, ['ssot-preflight'])
+
     def test_links_preserve_originals_and_follow_new_source_files(self):
         selected = links.plan(self.source, [self.base])
         original = links.fingerprint(self.base / 'ssot-preflight')

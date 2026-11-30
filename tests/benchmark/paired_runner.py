@@ -29,6 +29,7 @@ if str(HERE) not in sys.path:
 
 import dsh_transport
 import economics
+import engine
 import run as bench_run
 
 T = bench_run.transport
@@ -871,14 +872,11 @@ def prepare(args: argparse.Namespace) -> dict:
             )
             shutil.rmtree(probe_repo)
 
-    order = []
-    for idx, case_id in enumerate(selected):
-        if mode == "paired":
-            arms = ("baseline", "candidate") if idx % 2 == 0 else ("candidate", "baseline")
-        else:
-            arms = ("baseline",)
-        for arm in arms:
-            order.append([case_id, arm])
+    arms = list(getattr(args, "arms", None) or (["baseline", "candidate"] if args.candidate else ["baseline"]))
+    if any(arm not in bundles and arm != "plain" for arm in arms) or len(set(arms)) != len(arms):
+        raise ValueError("Requested arms must have frozen bundles")
+    units = engine.make_units(selected, arms, getattr(args, "repeats", 1))
+    order = [[u["case"], arm] for u in units for arm in u["arms"]]
 
     plan = {
         "schema": 1,
@@ -890,7 +888,10 @@ def prepare(args: argparse.Namespace) -> dict:
         "cap": args.cap,
         "cases": cases_meta,
         "order": order,
+        "units": units,
+        "arms": arms,
         "bundles": bundles,
+        "harness_sha256": engine.harness_hashes(),
         "scorer_calibration": scorer_cal,
         "fixture_calibration_passed": all(
             c["passed"] for arm_map in calibrations.values() for c in arm_map.values()
@@ -908,6 +909,8 @@ def validate_plan(root: Path) -> dict:
     if hashlib.sha256(plan_bytes).hexdigest() != expected_sha:
         raise ValueError("Frozen plan.json checksum mismatch")
     plan = json.loads(plan_bytes.decode("utf-8"))
+    if plan.get("harness_sha256") != engine.harness_hashes():
+        raise ValueError("Frozen harness or scorer changed or missing")
     for arm, expected in plan["bundles"].items():
         if T.tree_snapshot(root / "bundles" / arm) != expected:
             raise ValueError(f"Frozen bundle changed: {arm}")
@@ -942,14 +945,14 @@ def _run_one_turn(
             reasoning=plan["reasoning"],
         )
     home = run_dir / "codex-home"
-    local_bin = str(Path.home() / ".local/bin")
-    prev_path = os.environ.get("PATH", "")
-    if local_bin not in prev_path.split(":"):
-        os.environ["PATH"] = f"{local_bin}:{prev_path}" if prev_path else local_bin
+    home.mkdir(parents=True, exist_ok=True)
+    temp = home / "tmp"
+    temp.mkdir(exist_ok=True)
     sandbox = bench_run.isolated_command(repo, bundle, home)
+    sandbox[-1:-1] = ["--setenv", "HOME", str(home), "--setenv", "TMPDIR", str(temp)]
     return T.execute_turn(
         root, run_dir, repo, prompt, turn, cap,
-        sandbox_command=sandbox, codex_home=home, model=plan["model"],
+        sandbox_command=sandbox, codex_home=home, model=plan["model"], reasoning=plan["reasoning"],
         allow_no_git=True, installed_mode=True, capture_checkpoints=False,
     )
 
@@ -968,6 +971,8 @@ def _normalize_turn_costs(summary: dict, host: str) -> dict | None:
     if cached > inp:
         return None
     uncached = usage.get("uncached_input_tokens", inp - cached)
+    if not isinstance(uncached, int) or isinstance(uncached, bool) or uncached < 0 or uncached != inp - cached:
+        return None
     cost = {
         "seconds": summary.get("seconds"),
         "input_tokens": inp,
@@ -984,10 +989,13 @@ def _normalize_turn_costs(summary: dict, host: str) -> dict | None:
     return cost
 
 
-def _verify_discovery(summary: dict, host: str) -> dict:
+def _verify_discovery(summary: dict, host: str, *, plain: bool = False) -> dict:
     disc = summary.get("native_discovery", {})
     blocks = disc.get("instruction_blocks", [])
     wired = any(b.get("ssot_wired") for b in blocks)
+    if plain:
+        skills = disc.get("ssot_skills", disc.get("skills", []))
+        return {"ok": not any(str(sk).startswith("ssot-") for sk in skills) and not wired, "ssot_skills": skills, "wired": wired, "leaked_global": False}
     if host == "dsh":
         skills = disc.get("ssot_skills", [])
         leaked_global = any(
@@ -1009,6 +1017,8 @@ def _evaluate_writer(case_id: str, repo: Path, bundle: Path, meta: dict, host: s
     after_snap = T.tree_snapshot(repo)
     spec = DEFAULT_HOST_SPEC[host]
     checker = repo / spec["skills_rel"] / "ssot-doctor/assets/scripts/ssot-check.py"
+    if not checker.exists():
+        checker = bundle / "skills/ssot-doctor/assets/scripts/ssot-check.py"
     target = meta["entry"] if meta["format"] == 5 else str(Path(meta["entry"]).parent)
     chk = subprocess.run([sys.executable, "-B", str(checker), target], cwd=repo, capture_output=True, text=True)
 
@@ -1077,15 +1087,13 @@ def execute_all(args: argparse.Namespace) -> None:
     host = plan["host"]
     only_cases = set(args.cases) if args.cases else None
 
-    for case_id, arm in plan["order"]:
-        if only_cases and case_id not in only_cases:
-            continue
-        run_dir = root / "runs" / case_id / arm
-        if run_dir.exists():
-            raise ValueError(f"Attempt already exists (never overwrite): {run_dir}")
-        run_dir.mkdir(parents=True)
+    units = [u for u in plan["units"] if not only_cases or u["case"] in only_cases]
+
+    def run_arm(unit, arm, run_dir):
+        case_id = unit["case"]
+        validate_plan(root)
         meta = plan["cases"][case_id]
-        bundle = root / "bundles" / arm
+        bundle = root / "bundles" / ("baseline" if arm == "plain" else arm)
         result = {"case": case_id, "arm": arm, "host": host, "model": plan["model"], "state": "started"}
         save(run_dir / "result.json", result)
         try:
@@ -1093,15 +1101,22 @@ def execute_all(args: argparse.Namespace) -> None:
             writer_dir.mkdir()
             repo = writer_dir / "workspace"
             shutil.copytree(root / "fixtures" / case_id, repo)
-            install_and_wire(repo, bundle, meta, host, writer_dir)
+            if arm != "plain":
+                install_and_wire(repo, bundle, meta, host, writer_dir)
             initial_snap = T.tree_snapshot(repo)
             summary = _run_one_turn(host, root, writer_dir, repo, bundle, meta["writer_prompt"], 1, plan["cap"], plan)
+            result.update(engine.transport_failure(summary))
+            result["identity_drift"] = summary.get("identity_ok") is False and not result.get("rate_limited")
             final_answer = (writer_dir / "1.final.md").read_text(encoding="utf-8") if (writer_dir / "1.final.md").is_file() else ""
-            disc = _verify_discovery(summary, host)
+            disc = _verify_discovery(summary, host, plain=arm == "plain")
             verdict = _evaluate_writer(case_id, repo, bundle, meta, host, initial_snap, final_answer)
             writer_costs = _normalize_turn_costs(summary, host)
 
             result.update({
+                "reader_required": "reader_prompt" in meta,
+                "writer_observation_complete": summary.get("observation_complete"),
+                "writer_identity_ok": summary.get("identity_ok"),
+                "identity_drift": summary.get("identity_ok") is False and not result.get("rate_limited"),
                 "writer_completed": bool(summary.get("completed")),
                 "writer_discovery": disc,
                 "writer_verdict": verdict,
@@ -1123,6 +1138,12 @@ def execute_all(args: argparse.Namespace) -> None:
                 shutil.copytree(repo, reader_repo, ignore=shutil.ignore_patterns("__pycache__"))
                 r_initial = T.tree_snapshot(reader_repo)
                 r_summary = _run_one_turn(host, root, reader_dir, reader_repo, bundle, meta["reader_prompt"], 1, plan["cap"], plan)
+                reader_failure = engine.transport_failure(r_summary)
+                result["rate_limited"] = result.get("rate_limited") or reader_failure["rate_limited"]
+                result["sandbox_contamination"] = result.get("sandbox_contamination") or reader_failure["sandbox_contamination"]
+                if reader_failure["retry_after"] is not None:
+                    result["retry_after"] = reader_failure["retry_after"]
+                result["identity_drift"] = result["identity_drift"] or (r_summary.get("identity_ok") is False and not reader_failure["rate_limited"])
                 r_final = (reader_dir / "1.final.md").read_text(encoding="utf-8") if (reader_dir / "1.final.md").is_file() else ""
                 r_after = T.tree_snapshot(reader_repo)
                 r_changed = sorted(
@@ -1134,8 +1155,10 @@ def execute_all(args: argparse.Namespace) -> None:
                 r_verdict = score_m1_reader({"final_answer": r_final, "read_only": len(r_changed) == 0})
                 r_verdict["changed_paths"] = r_changed
                 r_costs = _normalize_turn_costs(r_summary, host)
-                r_disc = _verify_discovery(r_summary, host)
+                r_disc = _verify_discovery(r_summary, host, plain=arm == "plain")
                 result.update({
+                    "reader_observation_complete": r_summary.get("observation_complete"),
+                    "reader_identity_ok": r_summary.get("identity_ok"),
                     "reader_completed": bool(r_summary.get("completed")),
                     "reader_discovery": r_disc,
                     "reader_verdict": r_verdict,
@@ -1145,13 +1168,14 @@ def execute_all(args: argparse.Namespace) -> None:
                     "reader_response_models": r_summary.get("native_response_models", r_summary.get("native_models", [])),
                     "reader_title_requests": r_summary.get("title_requests", 0),
                 })
-                reader_passed = bool(r_summary.get("completed")) and r_disc["ok"] and r_verdict["passed"]
+                result["identity_drift"] = result["identity_drift"] or (r_summary.get("identity_ok") is False and not reader_failure["rate_limited"])
+                reader_passed = (bool(r_summary.get("completed")) and r_summary.get("observation_complete") is True and r_summary.get("identity_ok") is True and r_costs is not None and r_disc["ok"] and r_verdict["passed"])
 
             if not summary.get("completed"):
                 result["state"] = "incomplete"
             elif not disc["ok"]:
                 result["state"] = "delivery_failure"
-            elif not summary.get("observation_complete") or writer_costs is None:
+            elif summary.get("observation_complete") is not True or summary.get("identity_ok") is not True or writer_costs is None:
                 result["state"] = "observer_failure"
             elif verdict["passed"] and reader_passed:
                 result["state"] = "passed"
@@ -1172,28 +1196,36 @@ def execute_all(args: argparse.Namespace) -> None:
                 "writer_input": (result.get("writer_costs") or {}).get("input_tokens"),
                 "writer_eff01": result.get("writer_eff01"),
             }, ensure_ascii=False), flush=True)
+        return result
+
+    return engine.run_units(root, units, run_arm,
+        plan_digest=(root / "plan.sha256").read_text().strip(), workers=args.workers,
+        resume=args.resume, max_attempts=args.max_attempts, backoff_base=args.backoff_base,
+        backoff_max=args.backoff_max, rate_limit_threshold=args.rate_limit_threshold,
+        rate_limit_window=args.rate_limit_window, budget_tokens=args.budget_tokens)
 
 
 def build_report(root: Path, *, export_sanitized: Path | None = None) -> dict:
     plan = validate_plan(root)
     attempts = []
     by_case_arm = {}
-    for case_id, arm in plan["order"]:
-        rpath = root / "runs" / case_id / arm / "result.json"
-        if not rpath.is_file():
-            rec = {"case": case_id, "arm": arm, "state": "unrun"}
-        else:
-            rec = load(rpath)
-        attempts.append(rec)
-        by_case_arm[(case_id, arm)] = rec
+    for unit in plan.get("units", []):
+        case_id = unit["case"]
+        for arm in unit["arms"]:
+            parent = root / "runs" / case_id / f"repeat-{unit['repeat']}" / arm
+            paths = sorted((p for p in parent.glob("attempt-*") if p.name[8:].isdigit()), key=lambda p: int(p.name[8:]))
+            rec = load(paths[-1] / "result.json") if paths and (paths[-1] / "result.json").is_file() else {"case": case_id, "arm": arm, "repeat": unit["repeat"], "state": "unrun"}
+            attempts.append(rec)
+            by_case_arm[(case_id, unit["repeat"], arm)] = rec
 
     comparisons = []
     if plan["mode"] == "paired":
-        for case_id in plan["cases"]:
-            b = by_case_arm.get((case_id, "baseline"))
-            c = by_case_arm.get((case_id, "candidate"))
+        for unit in plan.get("units", []):
+            case_id = unit["case"]
+            b = by_case_arm.get((case_id, unit["repeat"], "baseline"))
+            c = by_case_arm.get((case_id, unit["repeat"], "candidate"))
             eligible = bool(b and c and b.get("state") == "passed" and c.get("state") == "passed")
-            entry = {"case": case_id, "eligible": eligible}
+            entry = {"case": case_id, "repeat": unit["repeat"], "eligible": eligible}
             if eligible:
                 entry["economics"] = economics.writer_reader_economics(
                     b.get("writer_costs"), c.get("writer_costs"),
@@ -1212,6 +1244,8 @@ def build_report(root: Path, *, export_sanitized: Path | None = None) -> dict:
         "fixture_calibration_passed": plan["fixture_calibration_passed"],
         "attempts": attempts,
         "comparisons": comparisons,
+        "cache_exposure": "Provider prefix caches may be shared across arms; see attempt order and overlap.",
+        "scheduler": load(root / "scheduler.json") if (root / "scheduler.json").is_file() else None,
     }
     save(root / "report.json", report)
     if export_sanitized is not None:
@@ -1256,6 +1290,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--cap", type=int, default=240)
     p.add_argument("--cases", choices=tuple(CASE_BUILDERS.keys()), nargs="+")
     p.add_argument("--export-sanitized", type=Path)
+    engine.add_engine_arguments(p)
     args = p.parse_args(argv)
 
     if args.calibrate_scorers:

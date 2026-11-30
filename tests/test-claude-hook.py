@@ -171,7 +171,50 @@ class ClaudeHookTest(unittest.TestCase):
     def test_outside_ssot_dir_does_not_escape(self) -> None:
         repo = self.make_f4_repo()
         res = self.run_hook(repo, "stop", {"stop_hook_active": False}, {"SSOT_DIR": "../outside"})
-        self.assertEqual(res.returncode, 0)
+        self.assertEqual(res.returncode, 2)
+
+    def test_claude_format5_deletion_and_symlink(self):
+        repo = self.make_f4_repo()
+        entry = repo / 'context.md'
+        entry.write_text('# Context\n')
+        git(repo, 'add', 'context.md')
+        git(repo, 'commit', '-qm', 'context')
+        entry.unlink()
+        self.assertEqual(self.run_hook(repo, env_extra={'SSOT_DIR': 'context.md'}).returncode, 2)
+        entry.symlink_to(self.root / 'outside')
+        self.assertEqual(self.run_hook(repo, env_extra={'SSOT_DIR': 'context.md'}).returncode, 2)
+
+    def test_claude_relative_checker_and_large_output(self):
+        repo = self.make_f4_repo()
+        checker = repo / 'src/check.py'
+        checker.write_text('import sys\nprint("failure\\n" * 10000)\nsys.exit(1)\n')
+        result = self.run_hook(repo / 'src', env_extra={'SSOT_CHECKER': 'check.py', 'SSOT_HOOK_ALWAYS': '1'})
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('failure', result.stderr)
+        self.assertLess(len(result.stderr), 1000)
+
+    def test_claude_rename_and_sanitized_reminder(self):
+        repo = self.make_f4_repo()
+        git(repo, 'mv', 'docs/spec.md', 'docs/renamed.md')
+        (repo / 'docs/hostile\nname.md').write_text('# Name')
+        result = self.run_hook(repo, 'pre-compact')
+        self.assertIn('docs/spec.md', result.stderr)
+        self.assertIn('docs/renamed.md', result.stderr)
+        self.assertNotIn('hostile\nname.md', result.stderr)
+
+    def test_claude_deleted_entry_and_directory(self):
+        repo = self.make_f4_repo()
+        (repo / "SSOT/README.md").unlink()
+        self.assertEqual(self.run_hook(repo).returncode, 2)
+        (repo / "SSOT").rmdir()
+        self.assertEqual(self.run_hook(repo).returncode, 2)
+
+    def test_claude_strict_missing_checker(self):
+        repo = self.make_f4_repo()
+        env = {"SSOT_CHECKER": "missing.py", "SSOT_HOOK_ALWAYS": "1"}
+        self.assertEqual(self.run_hook(repo, env_extra=env).returncode, 0)
+        env["SSOT_HOOK_STRICT"] = "1"
+        self.assertEqual(self.run_hook(repo, env_extra=env).returncode, 2)
 
 
 if __name__ == "__main__":

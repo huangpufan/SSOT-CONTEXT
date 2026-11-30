@@ -57,8 +57,18 @@ fi
 # 2. Every skill has valid YAML frontmatter (name matches its directory, description >= 40 chars
 # supporting single-line and multiline block scalars), a non-empty body, and valid openai.yaml
 # metadata with display_name, short_description, and default_prompt naming $<skill>.
-PROBE_DIR="$(mktemp -d)"
-trap 'rm -rf "$PROBE_DIR"' EXIT
+if ! PROBE_DIR="$(mktemp -d)" || [[ -z "$PROBE_DIR" || ! -d "$PROBE_DIR" ]]; then
+  echo "failed to create temporary directory" >&2
+  exit 1
+fi
+cleanup_fixtures() {
+  local status=$?
+  trap - EXIT
+  find "$PROBE_DIR" -type d -exec chmod u+rwx {} + 2>/dev/null || true
+  rm -rf -- "$PROBE_DIR" || true
+  exit "$status"
+}
+trap cleanup_fixtures EXIT
 
 parse_frontmatter_field() {
   python3 -B - "$1" "$2" <<'PY'
