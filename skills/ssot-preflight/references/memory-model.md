@@ -4,44 +4,17 @@ This is the development format-4 model, which remains supported for normal readi
 
 This file owns what a repository's `SSOT/` contains, where each kind of knowledge lives, and how it is written. The other SSOT skills link here.
 
+Sections 1, 3 and 5 come first for contiguous preflight head-reads; section numbers and anchors remain stable.
+
 ## 1. What SSOT is for
 
-`SSOT/` is the repository's long-term memory. A newcomer should be able to find the project's goal, understand how the parts work, and decide what to do next from the relevant method, progress, preferences and decisions. The task owner keeps execution progress. Topic owners explain what still applies, why choices were made and where earlier attempts went wrong. Human-protected architecture boundaries and product behaviors bind every change in their scope. Other changes still follow the repository’s authorization and ownership rules, including human-approved canon or domain facts maintained outside the invariant register and decision records.
+`SSOT/` is long-term repository memory: goals, system understanding, methods, preferences and decisions that guide newcomers. Task owners keep execution progress; topic owners explain current rules, reasons and failed attempts. Human-protected architecture/product outcomes bind scoped changes. All work follows authorization and ownership, including human-approved canon/domain facts outside registers and decision records.
 
-SSOT is memory, not a verification system. Domain evidence (section 3) remains authoritative for factual claims. Proof that one task works belongs in that task's commit, pull request, or test run, not in SSOT.
+Domain evidence (§3) establishes facts. Single-task proof belongs in commits, pull requests or test runs, not SSOT.
 
-"Single source of truth" means one maintained **owner** for each fact. `SSOT/README.md` is the entry point and routes to owners; an owner may stay elsewhere inside the repository. Keep established canonical documents (for example `DESIGN.md`, `MEMORY.md`, a creative canon, control document or decision history) in place and link them instead of creating parallel SSOT copies. New knowledge goes to the existing relevant owner, or a new owner only where none fits. Routing does not grant write permission: external repositories, reference material and runtime stores are linked, not edited by this workflow.
+Each fact has one maintained **owner**, routed from `SSOT/README.md`. Preserve canonical repository documents in place (`DESIGN.md`, `MEMORY.md`, canon, control documents, decision history); link rather than copy. Use existing owners before creating new ones. Routes grant no writes: link external repositories, reference material and runtime stores without editing them through this workflow.
 
-Automatic upkeep depends on the agent loading these instructions and seeing the relevant input. It cannot recover unseen conversations or promise zero loss.
-
-## 2. What to store, and what to leave out
-
-Store a fact when all three hold:
-
-1. The domain’s primary evidence and history cannot cheaply tell a reader this.
-2. It would change a future decision or prevent a mistake.
-3. It changes more slowly than people will maintain it.
-
-Typical durable knowledge:
-
-- **Intent.** Who the product serves, the problem it solves, its promises and non-goals.
-- **System understanding.** The parts of the system and what each owns, which part holds which state, how a request flows, how failures are contained and recovered, and which boundaries must not be crossed. A reader only gets this by studying many files, so writing it down saves real work.
-- **Rules and decisions.** Invariants set by people, decisions with their reasons, and the alternatives that were rejected and why. A rejected path is worth recording so nobody revives it by accident.
-- **Traps.** Problems that cost real time, with their cause and the right approach.
-- **How to work here.** Reusable methods, commands and checks. Explain when a method applies, how to tell it worked, and any reason or limitation a successor would need to reconsider it.
-
-Leave out:
-
-- **Restated code.** Field lists, schema version numbers, function signatures, configuration values, and file inventories. Name the file that holds them instead. This content changes fastest, and a stale copy misleads more than a missing one.
-- **Proof of one task.** Test output, exit codes, hashes, screenshots, and "verified on <date>" diaries. Keep a one-line pointer only when a long-term conclusion depends on that evidence. For example: "Rejected polling after the 2026-03 load test showed 40% CPU idle burn (see PR #812)."
-- **History of edits.** Git already records who changed what and when.
-- **Status about the documentation itself.** No coverage labels, review ledgers, or "last checked" stamps. A note on where a fact came from ("seen on the production server, 2026-09") is different: that is the fact's source, and it may stay.
-
-### Goals and preferences
-
-Keep an enduring goal with the outcome it serves, its scope and any agreed success or stopping condition. A task-specific goal belongs with the task. Distinguish proposed goals and methods from accepted ones. For an authorized trial, keep its bounds and what would justify revisiting it.
-
-A preference is an attributed default within a stated scope, including exceptions. A specific authorized choice for this task takes precedence without rewriting the default. Save an established preference in the authorized owner for that audience and scope. The invariant register is for binding rules. A one-off request or account of usual behaviour establishes no enduring preference by itself. Look for whose future choice the person actually settled. When defaults overlap, follow the agreed priority or exercise delegated judgment within scope. Preserve each holder's preference. A choice reserved to the holders remains open until they settle it. When preferences change, update only the applicable scope. Existing confirmed rules keep their standing until an authorized correction. Past experiences still describe what happened.
+Upkeep requires loaded instructions and visible input; unseen conversations and zero loss are not guaranteed.
 
 ## 3. Current, planned, and unknown
 
@@ -66,13 +39,9 @@ Judge the record by its owner's role and the context of acceptance. Missing date
 
 When needed for that source record, you may separately label its actual capture or verification date, leaving an unknown acceptance date unknown. This date establishes source handling, not approval, authorization or supersession order; it is not a per-task timestamp requirement.
 
-## 4. Layout
-
-See [layout rules](memory-layout.md).
-
 ## 5. Invariants
 
-An invariant is a rule that people decided and that the implementation must preserve: an architecture boundary, or a product behavior that users, clients, or integrations rely on. Changing one takes a person; work that keeps every invariant needs nobody's approval. The register in the README lists them:
+An invariant protects a human-established architecture boundary or relied-on product behavior. Departure needs human acceptance; preserving work needs no invariant approval. The README register lists them:
 
 ```markdown
 | ID | Kind | Rule | Explained in | Status | Source |
@@ -81,11 +50,15 @@ An invariant is a rule that people decided and that the implementation must pres
 | INV-02 | process rule | The CLI keeps backward-compatible flags | [Process](process.md#compatibility) | candidate | inferred from the release notes |
 ```
 
-**Kind** says what the rule protects. A *product promise* is something users rely on, an *architecture invariant* is a property the system must keep, and a *process rule* governs how people and agents work in the repository.
+**Kind** identifies protection: *product promise* (user reliance), *architecture invariant* (system property), or *process rule* (repository work).
 
-A rule belongs here when it is a lasting constraint on future work, set by a person ("never add pop-up notifications", "a retry never charges twice", "no public release without approval", "every UI change gets a native screenshot") or recovered from evidence that people protect it (below). A one-time choice, such as a retention period or which library to use, is a decision: record it in `decisions/` or its owner, where it still binds and still needs the person to change it. Keep each row to one concise line: `Rule` states one governing constraint plus its primary scope (full alias tables, flag matrices, rollout history, and rationale live in `Explained in`); `Explained in` holds one canonical owner section link; `Source` holds compact attribution, latest date, and optional short ref (e.g., `user, 2026-05-02; ADR-0014`)—never verbatim quotes or readback diaries, which belong in `Explained in` or cold history. Group a growing register by topic under searchable headings, and keep rules that span topics visible near the start of the register.
+A rule belongs here when it is a lasting constraint on future work, set by a person ("never add pop-up notifications", "a retry never charges twice", "no public release without approval", "every UI change gets a native screenshot") or recovered from evidence that people protect it (below). A one-time choice, such as a retention period or which library to use, is a decision: record it in `decisions/` or its owner, where it still binds and still needs the person to change it.
 
-**Optional topic shards.** When an inline register makes the entry heavy to read (roughly 50+ rows), keep cross-cutting rules in `## Invariants` and move topic groups into `SSOT/invariants/<topic>.md` (or files with `ssot_register: shard` in front matter). Link each shard directly from a bullet list placed above cross-cutting rows under `## Invariants` with its topic scope (never a Markdown shard-index table—tables under `## Invariants` are parsed as the 6-column register and trigger orphan-shard errors); every `.md` file under `SSOT/invariants/` is treated as a shard, so do not place a folder `README.md` there. If a shard includes helper tables, place its register under an explicit `## Invariants` heading. Keep IDs unique across entry and shards, update relative `Explained in` links, and follow [preserving content](memory-layout.md#preserving-content-when-reorganizing). When an active shard itself grows past roughly 50 rows or 16,000 characters, split it by sub-topic or trim bloated `Source` cells to prevent tool truncation. Sharding is optional and keeps the same format.
+Keep each row to one concise line: `Rule` states one governing constraint plus its primary scope (full alias tables, flag matrices, rollout history, and rationale live in `Explained in`); `Explained in` holds one canonical owner section link; `Source` holds compact attribution, latest date, and optional short ref (e.g., `user, 2026-05-02; ADR-0014`)—never verbatim quotes or readback diaries, which belong in `Explained in` or cold history. Group a growing register by topic under searchable headings, and keep rules that span topics visible near the start of the register.
+
+**Optional topic shards.** When an inline register makes the entry heavy to read (roughly 50+ rows), keep cross-cutting rules in `## Invariants` and move topic groups into `SSOT/invariants/<topic>.md` (or files with `ssot_register: shard` in front matter). Link each shard directly from a bullet list placed above cross-cutting rows under `## Invariants` with its topic scope (never a Markdown shard-index table—tables under `## Invariants` are parsed as the 6-column register and trigger orphan-shard errors); every `.md` file under `SSOT/invariants/` is treated as a shard, so do not place a folder `README.md` there.
+
+If a shard includes helper tables, place its register under an explicit `## Invariants` heading. Keep IDs unique across entry and shards, update relative `Explained in` links, and follow [preserving content](memory-layout.md#preserving-content-when-reorganizing). When an active shard itself grows past roughly 50 rows or 16,000 characters, split it by sub-topic or trim bloated `Source` cells to prevent tool truncation. Sharding is optional and keeps the same format.
 
 - **confirmed.** A person established it, either by a direct instruction or by accepting a decision. Agents may change code, tests, and docs within the rule, but never its meaning, scope, or status. If a task conflicts with it, stop and ask the user. If reality already violates it, report the violation instead of rewriting the rule to match the code.
 - **candidate.** An agent inferred the rule from evidence that people protect it. Follow it by default. When a task needs to depart from it, or its meaning is unclear in a way that matters, ask the user to confirm or drop it and record the answer; silence confirms nothing. That the code already behaves this way does not make it confirmed, and candidates are not put to the user one by one: each is settled when a task needs to depart from it.
@@ -93,9 +66,46 @@ A rule belongs here when it is a lasting constraint on future work, set by a per
 
 When a user sets a lasting requirement ("never X", "always Y"), record it as a confirmed invariant with the user and date as its source. The explanation lives in the owner the row links to, inside the repository, including existing owners outside `SSOT/`.
 
-**Recovering a rule from the code.** Many protected rules were never written down. Admit one as a candidate only when you can name the outcome it protects, the conditions under which it holds, and evidence that people protect it on purpose: a test that asserts the outcome for its own sake, a fix or revert commit that restored it, a guard whose comment or history says why, a promise in the user documentation, or a compatibility shim or migration that exists to keep it. A test's existence alone is not enough; it may pin an incidental detail, which a change may update. State the supported exceptions, if any. Exceptions and exclusions mark where this rule does not apply; their behavior is protected only with independent evidence meeting this section's admission rules. Give one concrete change that would violate the rule and one nearby change it permits. Search for evidence that contradicts its scope, and tell a legitimate exception from an existing violation. "No known exception" is acceptable, but it does not prove the rule holds everywhere. A rule people stated stays protected even where the code violates it; report the violation instead of rewriting the rule.
+**Recovering a rule from the code.** Many protected rules were never written down. Admit one as a candidate only when you can name the outcome it protects, the conditions under which it holds, and evidence that people protect it on purpose: a test that asserts the outcome for its own sake, a fix or revert commit that restored it, a guard whose comment or history says why, a promise in the user documentation, or a compatibility shim or migration that exists to keep it. A test's existence alone is not enough; it may pin an incidental detail, which a change may update. State the supported exceptions, if any.
+
+Exceptions and exclusions mark where this rule does not apply; their behavior is protected only with independent evidence meeting this section's admission rules. Give one concrete change that would violate the rule and one nearby change it permits. Search for evidence that contradicts its scope, and tell a legitimate exception from an existing violation. "No known exception" is acceptable, but it does not prove the rule holds everywhere. A rule people stated stays protected even where the code violates it; report the violation instead of rewriting the rule.
 
 **When to ask.** Before changing protected behavior, read [departure review](protection-departure.md), including for newly admitted rules.
+
+## 2. What to store, and what to leave out
+
+Store a fact when all three hold:
+
+1. The domain’s primary evidence and history cannot cheaply tell a reader this.
+2. It would change a future decision or prevent a mistake.
+3. It changes more slowly than people will maintain it.
+
+Typical durable knowledge:
+
+- **Intent.** Who the product serves, the problem it solves, its promises and non-goals.
+- **System understanding.** Parts, responsibilities, state ownership, request flow, failure containment/recovery and protected boundaries that otherwise require studying many files.
+- **Rules and decisions.** Human invariants, choices with reasons, and rejected alternatives with rejection reasons, preventing accidental revival.
+- **Traps.** Problems that cost real time, with their cause and the right approach.
+- **How to work here.** Reusable methods/commands/checks, applicability, success evidence, reasons and reconsideration limits.
+
+Leave out:
+
+- **Restated code.** Link the owner of fields, schema versions, signatures, configuration and file inventories; stale copies mislead.
+- **Proof of one task.** Outputs, exit codes, hashes, screenshots and verification diaries. Retain only a one-line pointer when a durable conclusion depends on it (e.g., rejected polling due to load-test CPU burn, linked to its PR).
+- **History of edits.** Git already records who changed what and when.
+- **Documentation status.** Omit coverage labels, review ledgers and "last checked" stamps; factual provenance ("seen on production, 2026-09") may stay.
+
+### Goals and preferences
+
+Keep an enduring goal with the outcome it serves, its scope and any agreed success or stopping condition. A task-specific goal belongs with the task. Distinguish proposed goals and methods from accepted ones. For an authorized trial, keep its bounds and what would justify revisiting it.
+
+A preference is an attributed default within a stated scope, including exceptions. A specific authorized choice for this task takes precedence without rewriting the default. Save an established preference in the authorized owner for that audience and scope. The invariant register is for binding rules. A one-off request or account of usual behaviour establishes no enduring preference by itself. Look for whose future choice the person actually settled. When defaults overlap, follow the agreed priority or exercise delegated judgment within scope. Preserve each holder's preference. A choice reserved to the holders remains open until they settle it.
+
+When preferences change, update only the applicable scope. Existing confirmed rules keep their standing until an authorized correction. Past experiences still describe what happened.
+
+## 4. Layout
+
+See [layout rules](memory-layout.md).
 
 ## 6. Writing for a cold reader
 

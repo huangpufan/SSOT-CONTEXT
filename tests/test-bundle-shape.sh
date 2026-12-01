@@ -1079,6 +1079,7 @@ HOT_RUNTIME_FILES=(
   "$SKILLS/ssot-closeout/references/batch-closeout.md"
 )
 COLD_RUNTIME_FILES=(
+  "$SKILLS/ssot-doctor/references/commit-catchup.md"
   "$SKILLS/ssot-audit/SKILL.md"
   "$SKILLS/ssot-skill/SKILL.md"
   "$SKILLS/ssot-bootstrap/references/area-mining.md"
