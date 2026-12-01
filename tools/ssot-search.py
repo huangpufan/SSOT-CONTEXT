@@ -12,6 +12,7 @@ from collections import Counter, defaultdict, namedtuple
 from contextlib import contextmanager
 from fnmatch import fnmatchcase
 from functools import lru_cache
+from itertools import islice
 import math
 import os
 import re
@@ -31,8 +32,10 @@ SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 HEADING = re.compile(r"^ {0,3}(#{1,4})(?:[ \t]+(.*?)|$)(?:\s+#+)?\s*$")
 COLD_HEAD = re.compile(r"^(?:history\s*\(cold\)|历史记录\s*（冷读）)$", re.I)
 INV_ROW = re.compile(r"^\s*\|\s*`?INV-[\w-]+\b", re.I)
+TABLE_DIVIDER = re.compile(r"\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*")
+CELL_BOUNDARY = re.compile(r"(?<!\\)\|")
 CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
-Section = namedtuple("Section", "path start_line end_line heading is_cold text body title active links")
+Section = namedtuple("Section", "path start_line end_line heading is_cold text body title active links is_register")
 
 
 def safe(text):
@@ -52,7 +55,7 @@ def word_tokens(word):
     parts = []
     for part in CAMEL.findall(word):
         s = part.lower()
-        if len(s) > 4 and s.endswith("ies"):
+        if len(s) > 4 and s.endswith(("ies", "ied")):
             s = s[:-3] + "y"
         elif s.endswith(("ches", "shes", "xes", "zes", "sses")):
             s = s[:-2]
@@ -73,6 +76,26 @@ def word_tokens(word):
 def tokens(text):
     for word in WORDS.findall(text):
         yield from word_tokens(word)
+
+
+# Query-time alternatives for common engineering vocabulary. These are related
+# search terms, not interchangeable policy claims. Indexes contain only source terms.
+EXPANSION_WEIGHT = 0.35
+SYNONYMS = {}
+for group in (
+    "duplicate dedup deduplicate deduplication idempotent idempotency replay",
+    "account tenant customer",
+    "rate quota limit throttle throttling burst",
+    "timeout deadline expiry expiration ttl",
+    "auth authorization permission approval signoff",
+    "retry backoff resubmit resubmission",
+    "encrypt encryption cipher tls",
+    "cache caching memoize memoization",
+    "fee charge charging cost price pricing",
+):
+    stems = frozenset(tokens(group))
+    for stem in stems:
+        SYNONYMS[stem] = stems - {stem}
 
 
 @lru_cache(maxsize=512)
@@ -255,7 +278,7 @@ def section_links(path, heading, lines, text):
     return list(dict.fromkeys(links))
 
 
-def build_section(path, start, end, heading, cold, lines):
+def build_section(path, start, end, heading, cold, lines, *, row=False, register=False):
     text = "\n".join(lines).strip()
     active = {}
     if not cold and "|" in text:
@@ -263,8 +286,39 @@ def build_section(path, start, end, heading, cold, lines):
         for line in lines:
             if active_row(line):
                 active.update(tokens(line))
+    # Show the parent heading on row results, but count its terms and links once.
+    title = "" if row else heading
     return Section(path, start, end, heading, cold, text, counts(text),
-                   counts(heading), active, section_links(path, heading, lines, text))
+                   counts(title), active, section_links(path, title, lines, text),
+                   register or any(INV_ROW.match(line) for line in lines))
+
+
+def passages(path, start, end, heading, cold, numbered):
+    """Keep prose sections intact and give each table row its own location and links."""
+    first = 0
+    in_table = register = False
+    for i, (number, line) in enumerate(numbered):
+        if "|" not in line or not i or numbered[i - 1][0] != number - 1:
+            in_table = False
+            continue
+        if in_table and CELL_BOUNDARY.search(line):
+            yield build_section(path, number, number, heading, cold, [line], row=True, register=register)
+            first = i + 1
+            continue
+        in_table = False
+        header = numbered[i - 1][1]
+        if "|" in header and TABLE_DIVIDER.fullmatch(line):
+            columns = CELL_BOUNDARY.split(header.strip().strip("|"))
+            if len(columns) == len(CELL_BOUNDARY.split(line.strip().strip("|"))):
+                labels = {cell.strip().casefold() for cell in columns}
+                register = {"id", "rule", "status"} <= labels or {"id", "规则", "状态"} <= labels
+                in_table = True
+                yield build_section(path, start if not first else numbered[first][0], number,
+                                    heading, cold, [s for _, s in numbered[first:i + 1]])
+                first = i + 1
+    tail = [s for _, s in numbered[first:]]
+    if not first or any(s.strip() for s in tail):
+        yield build_section(path, start if not first else numbered[first][0], end, heading, cold, tail)
 
 
 COLD_TIER = re.compile(r"""^ssot_tier:\s*["']?cold["']?\s*(?:#.*)?$""", re.I | re.M)
@@ -296,31 +350,31 @@ def sections(path, data, include_cold):
             level, label = match[1], match[2] or ""
             title = line.strip()
         elif (body and number == last_number + 1 and SETEXT.fullmatch(line)
-              and body[-1].strip() and not body[-1].lstrip().startswith(("|", ">", "-", "#", "*", "+"))):
+              and body[-1][1].strip() and not body[-1][1].lstrip().startswith(("|", ">", "-", "#", "*", "+"))):
             # Setext underline promotes the preceding contiguous paragraph to H1 or H2.
-            words = [body.pop()]
-            while body and body[-1].strip() and not body[-1].lstrip().startswith(("|", ">", "-", "#", "*", "+")):
-                words.append(body.pop())
+            words = [body.pop()[1]]
+            while body and body[-1][1].strip() and not body[-1][1].lstrip().startswith(("|", ">", "-", "#", "*", "+")):
+                words.append(body.pop()[1])
             heading_line -= len(words)
             label = " ".join(w.strip() for w in reversed(words))
             level = "#" if line.strip().startswith("=") else "##"
             title = f"{level} {label}"
         else:
             if number > last_number + 1:
-                body.append("")  # skipped blocks interrupt inline code
-            body.append(line)
+                body.append((number - 1, ""))  # skipped blocks interrupt inline code
+            body.append((number, line))
             last_number = number
             continue
-        if heading or any(body):
-            yield build_section(path, start, heading_line - 1, heading, cold, body)
+        if heading or any(s for _, s in body):
+            yield from passages(path, start, heading_line - 1, heading, cold, body)
         if level == "##" and COLD_HEAD.fullmatch(label):
             if not include_cold:
                 return
             cold = True
         heading, start, body = title, heading_line, []
         last_number = number
-    if heading or any(body):
-        yield build_section(path, start, end, heading, cold, body)
+    if heading or any(s for _, s in body):
+        yield from passages(path, start, end, heading, cold, body)
 
 
 def parse_documents(documents, include_cold, errors):
@@ -343,7 +397,8 @@ def build_index(root, args, errors):
     import hashlib
     import json
     documents = sorted(documents)
-    digest = hashlib.sha256(bytes([args.include_cold]))
+    # Keep recognizing existing private index files, but rebuild pre-row records.
+    digest = hashlib.sha256(b"row-passages-v2" + bytes([args.include_cold]))
     for path, data in documents:
         digest.update(os.fsencode(path) + b"\0" + hashlib.sha256(data).digest())
     key = digest.hexdigest().encode() + b"\n"
@@ -388,19 +443,21 @@ def build_index(root, args, errors):
     return result
 
 
-def excerpt(section, query, limit):
+def excerpt(section, query, expanded, limit):
     lines = section.text.splitlines()
     if not lines:
         return section.heading[:limit]
     def relevance(line):
-        matched = len(query.intersection(tokens(line)))
+        terms = set(tokens(line))
+        matched = len(query & terms) + EXPANSION_WEIGHT * len(expanded & terms)
         return matched, bool(matched and not section.is_cold and active_row(line))
 
     line = max(lines, key=relevance).strip()
     if len(line) > limit:
+        matches = query.intersection(tokens(line)) or expanded
         hit = 0
         for match in WORDS.finditer(line):
-            terms = query.intersection(word_tokens(match[0]))
+            terms = matches.intersection(word_tokens(match[0]))
             if terms:
                 hit = match.start()
                 if not match[0].isascii():
@@ -409,17 +466,33 @@ def excerpt(section, query, limit):
                     hit += match[0].find(best)
                 break
         offset = min(max(0, hit - limit // 4), len(line) - limit)
-        line = line[offset:offset + limit]
+        window = line[offset:offset + limit]
+        if section.start_line == section.end_line and section.links and "|" in line:
+            for cell in CELL_BOUNDARY.split(line):
+                cell = cell.strip()
+                links = section_links(section.path, "", [cell], cell)
+                if not links:
+                    continue
+                owner = cell if len(cell) <= limit else links[0]
+                if owner in window:
+                    return window
+                if len(owner) <= limit:
+                    room = limit - len(owner) - 3
+                    return window[:room].rstrip() + " … " + owner if room > 0 else owner
+        return window
     return line
 
 
 def rank(sections, query, args):
     candidates, frequency, incoming = [], Counter(), defaultdict(set)
+    alternatives = {} if args.no_expand else {t: SYNONYMS[t] - query for t in sorted(query) if t in SYNONYMS}
+    expanded = set().union(*alternatives.values())
+    searchable = query | expanded
     paths = {s.path for s in sections}
     lengths = [sum(s.body.values()) + sum(s.title.values()) for s in sections]
     average = (sum(lengths) / len(lengths) if lengths else 0) or 1
     for s, length in zip(sections, lengths):
-        terms = sorted(t for t in query if t in s.body or t in s.title)
+        terms = sorted(t for t in searchable if t in s.body or t in s.title)
         if terms:
             frequency.update(terms)
             candidates.append((s, length, terms))
@@ -428,29 +501,42 @@ def rank(sections, query, args):
             if target in paths and target != s.path:
                 incoming[target].add(s.path)
     idf = {t: math.log1p((len(sections) - n + 0.5) / (n + 0.5)) for t, n in frequency.items()}
-    ranked = []
+    scored = []
+    weakest_exact = {}
     for s, length, terms in candidates:
         norm = 1.5 * (0.25 + 0.75 * length / average)
-        score = 0
+        count = len(incoming[s.path])
+        boost = 1 if args.no_backlinks else 1 + 0.15 * math.log1p(count)
+        scores = {}
         for t in terms:
             body, title = s.body.get(t, 0), s.title.get(t, 0)
             weighted = body + 2.5 * title + 0.8 * s.active.get(t, 0)
-            score += idf[t] * 2.5 * weighted / (norm + body + title)
-        count = len(incoming[s.path])
-        if not args.no_backlinks:
-            score *= 1 + 0.15 * math.log1p(count)
+            scores[t] = boost * idf[t] * 2.5 * weighted / (norm + body + title)
+            if t in alternatives:
+                weakest_exact[t] = min(scores[t], weakest_exact.get(t, math.inf))
+        scored.append((s, count, scores))
+    ranked = []
+    for s, count, scores in scored:
+        score = sum(value for t, value in scores.items() if t in query)
+        for t, aliases in alternatives.items():
+            if t in scores:
+                continue
+            # A rare alias in a heading must not outweigh even a common exact
+            # occurrence of the same query term. Count only the best alternative.
+            best = max((scores.get(alias, 0) for alias in aliases), default=0)
+            score += EXPANSION_WEIGHT * min(best, weakest_exact.get(t, math.inf))
         ranked.append((score, s, count))
     ranked.sort(key=lambda hit: (-hit[0], hit[1].path, hit[1].start_line))
     results = []
-    for index, (score, s, count) in enumerate(ranked[:args.top_k]):
+    for score, s, count in ranked[:args.top_k]:
         related = []
-        if args.with_neighbors and index < 3:
-            related = [link for link in s.links if link.partition("#")[0] in paths]
+        if args.with_neighbors:
+            related = list(islice((link for link in s.links if link.partition("#")[0] in paths), 3))
         results.append(dict(path=s.path, start_line=s.start_line, end_line=s.end_line,
-                            heading=s.heading, is_invariant_table=any(INV_ROW.match(line) for line in s.text.splitlines()),
+                            heading=s.heading, is_invariant_table=s.is_register,
                             is_cold=s.is_cold,
                             score=round(score, 6), backlinks=count, related=related,
-                            excerpt=excerpt(s, query, args.max_chars)))
+                            excerpt=excerpt(s, query, expanded, args.max_chars)))
     return results
 
 
@@ -463,7 +549,11 @@ def main(argv=None):
     ap.add_argument("--exclude", action="append", default=[], help="prune a root-relative glob or basename (repeatable)")
     ap.add_argument("--include-cold", action="store_true", help="also search archives and trailing history")
     ap.add_argument("--no-backlinks", action="store_true", help="disable the inbound-link ranking multiplier")
-    ap.add_argument("--with-neighbors", "--expand-links", action="store_true", help="show scoped outgoing links for top three")
+    neighbors = ap.add_mutually_exclusive_group()
+    neighbors.add_argument("--with-neighbors", "--expand-links", action="store_true", default=True,
+                           help="show the first three scoped outgoing Markdown links per hit (default)")
+    neighbors.add_argument("--no-neighbors", dest="with_neighbors", action="store_false", help="hide outgoing links")
+    ap.add_argument("--no-expand", action="store_true", help="disable 0.35-weight engineering synonyms")
     ap.add_argument("--index-cache", help="reuse/save parsed sections in this private root-relative file")
     ap.add_argument("--top-k", type=int, default=5)
     ap.add_argument("--max-chars", type=int, default=320)

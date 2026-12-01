@@ -251,7 +251,8 @@ class SSOT(Adapter):
                 receipt.notes["tool_sha256"] = hashlib.sha256(tool.read_bytes()).hexdigest()
                 options = [arg for d in ws.denied for arg in ("--exclude", str(d))]
                 invocation = shlex.join(["python3", str(tool), "QUERY", *options])
-                instructions(stage, f"Optional workspace search: `{invocation}`.")
+                instructions(stage, "Optional search (use only when target owner/file is unknown, "
+                                    f"never on named-file typos): `{invocation}`.")
             else:
                 receipt.notes["error"] = "Selected bundle lacks tools/ssot-search.py"
         template = "adapter-thin.md" if meta["format"] == 4 else "context-adapter.md"
@@ -296,7 +297,7 @@ class SSOT(Adapter):
             tool = receipt.extra_ro_binds[0]
             if hashlib.sha256(tool.read_bytes()).hexdigest() != receipt.notes["tool_sha256"]:
                 raise ValueError("Search tool changed after installation")
-            result = command([sys.executable, "-B", tool, "workspace", "--paths", "AGENTS.md", "--json"], ws.repo)
+            result = command([sys.executable, "-B", tool, "optional search", "--paths", "AGENTS.md", "--json"], ws.repo)
             hits = json.loads(result)
             if hits.get("errors") or not any(hit["path"] == "AGENTS.md" for hit in hits["results"]):
                 raise ValueError("Workspace search did not return the installed instructions")

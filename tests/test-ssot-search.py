@@ -43,7 +43,7 @@ class SearchTests(unittest.TestCase):
     def test_tokenization(self):
         tokenize = lambda s: list(SEARCH["tokens"](s))
         self.assertEqual(tokenize("rateLimit rate_limit rate-limit"), ["rate", "limit"] * 3)
-        for forms in ("policy policies", "retry retrying retries", "limit limited limiting limits",
+        for forms in ("policy policies", "retry retrying retries retried", "limit limited limiting limits",
                       "box boxes", "rotate rotation", "block blocked blocking"):
             self.assertEqual(len({tuple(tokenize(w)) for w in forms.split()}), 1, forms)
         self.assertEqual(tokenize("结算"), ["结", "算", "结算"])
@@ -77,6 +77,46 @@ class SearchTests(unittest.TestCase):
         self.put("owner.md", "# Rules\nA retry is permitted.")
         self.assertEqual(self.search("unicorn"), dict(results=[], errors=[], message="no matches in searched scope"))
         self.assertEqual(self.cli("unicorn").stdout.strip(), "no matches in searched scope")
+
+    def test_expansion_weight_and_exact_precedence(self):
+        self.put("exact.md", "# Storage\nCache entries locally.")
+        self.put("alias.md", "# Storage\nMemoize entries locally.")
+        exact, alias = self.search("cache")["results"]
+        self.assertEqual([exact["path"], alias["path"]], ["exact.md", "alias.md"])
+        self.assertAlmostEqual(alias["score"] / exact["score"], 0.35, places=4)
+        for i in range(8):
+            self.put(f"copy{i}.md", "Cache " + "details " * 80)
+        self.put("alias.md", "# Memoization\nintro\nMemoize entries locally.")
+        results = self.search("cache", "--top-k", "20")["results"]
+        self.assertEqual(results[-1]["path"], "alias.md")
+        self.assertTrue(all(hit["score"] > results[-1]["score"] for hit in results[:-1]))
+        self.assertEqual(results[-1]["excerpt"], "Memoize entries locally.")
+        plain = self.search("cache", "--no-expand", "--top-k", "20")["results"]
+        self.assertEqual(plain, results[:-1])
+
+    def test_table_rows_retain_owner_and_original_line(self):
+        # An ordinary pipe table with no outer pipes, an escaped pipe and a
+        # hidden block before it. Matching terms in sibling rows stay separate.
+        owner = "[Storage guide](../design/storage.md#limits)"
+        self.put("design/storage.md", "# Limits")
+        self.put("design/other.md", "# Other")
+        self.put("ops/routes.md", "# Controls\n<!--\nhidden\n-->\n"
+                 "ID | Rule | Status | Owner\n:--- | --- | --- | ---:\n"
+                 "STORE-1 | Deadline " + "detail " * 60 + r"\| scope | confirmed | " + owner + "\n"
+                 "STORE-2 | Cipher rotation | confirmed | [Other](../design/other.md)\n"
+                 "\nFollowing prose about retention.")
+        result, = self.search("timeout", "--max-chars", "80")["results"]
+        self.assertEqual((result["heading"], result["start_line"], result["end_line"]), ("# Controls", 7, 7))
+        self.assertTrue(result["is_invariant_table"])
+        self.assertIn("Deadline", result["excerpt"])
+        self.assertIn(owner, result["excerpt"])
+        self.assertLessEqual(len(result["excerpt"]), 80)
+        self.assertEqual(result["related"], ["design/storage.md#limits"])
+        other, = self.search("encrypt")["results"]
+        self.assertEqual(other["start_line"], 8)
+        self.assertEqual(other["related"], ["design/other.md"])
+        self.assertEqual(self.search("retention")["results"][0]["related"], [])
+        self.assertFalse(self.search("timeout", "--no-expand")["results"])
 
     def test_section_schema_ranges_excerpt(self):
         self.put("policy.md", "# Policy\nIntro\n## Backoff\n" + "neutral " * 100 +
@@ -128,10 +168,16 @@ class SearchTests(unittest.TestCase):
 
     def test_neighbor_limit(self):
         for i in range(5):
-            self.put(f"doc{i}.md", "# retry\n[see owner](owner.md)")
-        self.put("owner.md", "# Authority")
-        results = self.search("retry", "--expand-links")["results"]
-        self.assertEqual([r["related"] for r in results], [["owner.md"]] * 3 + [[], []])
+            self.put(f"doc{i}.md", "# Retry\n[missing](missing.md) [private](restricted/r.md) "
+                     "[a](a.md) [b](b.md) [a again](a.md) [c](c.md) [d](d.md)")
+        for owner in ("a", "b", "c", "d", "restricted/r"):
+            self.put(f"{owner}.md", "# Authority")
+        results = self.search("retry")["results"]
+        self.assertEqual([r["related"] for r in results], [["a.md", "b.md", "c.md"]] * 5)
+        for flag in ("--with-neighbors", "--expand-links"):
+            self.assertEqual(self.search("retry", flag)["results"], results)
+        self.assertEqual(self.search("retry", "--no-neighbors")["results"],
+                         [dict(hit, related=[]) for hit in results])
 
     def test_backlink_ablation_and_neighbors(self):
         for name in ("a", "z"):

@@ -128,6 +128,12 @@ class CompetitorTests(unittest.TestCase):
         self.assertEqual(plus_skills, skills)
         self.assertEqual(text, "".join(line for line in with_tool.splitlines(True) if str(tool) not in line))
         self.assertEqual(with_tool.count(str(tool)), 1)
+        line, = (line for line in with_tool.splitlines() if str(tool) in line)
+        self.assertTrue(line.startswith("Optional search (use only when target owner/file is unknown, "
+                                        "never on named-file typos): `python3 "))
+        self.assertIn(f"{tool} QUERY", line)
+        for denied in plus.notes["restricted_dirs"]:
+            self.assertIn(f"--exclude {denied}", line)
 
     def test_file_arms_without_research_mount(self):
         with patch.object(A, "research_root", return_value=self.root / "missing"):

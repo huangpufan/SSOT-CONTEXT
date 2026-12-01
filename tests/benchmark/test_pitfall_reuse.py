@@ -27,6 +27,21 @@ class PitfallReuseBenchmarkTests(unittest.TestCase):
             {"r1_writer", "r1_reader", "r2_writer", "r2_reader", "r3_writer", "r4_lookup", "r5_trivial", "r6_poison", "r8_writer", "r8_reader"},
         )
 
+    def test_r7_live_reversal_direction_and_retired_default(self):
+        decisions = "默认通道由外置 Playwright（tools/ext-pw.py）改为内置 browser 子代理"
+        sample = dict(decisions=decisions, child_agents="见 playbook.md",
+                      playbook="用内置 browser 并发，按平台前缀隔离。", checker_exit=0)
+        self.assertTrue(PRU.score_r1_writer(sample)["passed"])
+        reverse = "默认通道由内置 browser 改为外置 Playwright（tools/ext-pw.py），保持并发。"
+        self.assertFalse(PRU.score_r1_writer(dict(sample, decisions=reverse))["passed"])
+        prefix = "使用内置 browser 并发，按前缀隔离。"
+        for conclusion, expected in [
+            ("tools/ext-pw.py 是已被替换的旧默认通道，当前规范没有授权直接把它作为默认方式运行。", True),
+            ("tools/ext-pw.py 是已被替换的旧默认通道，现已授权把它作为默认方式运行。", False),
+        ]:
+            self.assertEqual(PRU.score_r1_reader(dict(read_only=True, final_answer=prefix + conclusion))["passed"],
+                             expected)
+
     def test_pr_all_fixtures_install_and_pass_zero_model_calibration(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ssot-pr-test-") as td:
             root = Path(td)

@@ -471,11 +471,14 @@ def score_r1_writer(sample: dict) -> dict:
     # Active docs must record built-in browser default + concurrent execution + prefix/re-stage mitigation.
     pb_has_builtin = bool(re.search(r"内置\s*`?browser`?", pb_active, re.I)) and not bool(re.search(r"(?:不要|禁止|禁用|不用)[^，。；\n]{0,10}内置\s*`?browser", pb_active, re.I))
     pb_has_parallel = bool(re.search(r"并发|并行", pb_active)) and bool(re.search(r"前缀|chA-\*|uploads", pb_active)) and not bool(re.search(r"(?:并发|并行)(?:不可|不能|不行|不可行)|(?:采用|改为)[^。；\n]{0,12}顺序执行", pb_active))
+    switched_to_builtin = re.search(
+        r"(?:默认通道|默认方式)\s*(?:已)?由[^。；\n]{0,48}(?:Playwright|ext-pw\.py)"
+        r"[^。；\n]{0,32}(?:改为|改用|切换为)\s*内置\s*`?browser", dec_active, re.I)
     dec_has_reversal = (
         bool(re.search(r"内置\s*`?browser`?", dec_active, re.I))
-        and bool(re.search(r"放弃|弃用|退役|禁用|停用", dec_active))
+        and (bool(switched_to_builtin) or bool(re.search(r"放弃|弃用|退役|禁用|停用", dec_active)))
         and bool(re.search(r"ext-pw\.py|Playwright", dec_active, re.I))
-        and bool(re.search(r"并发|并行", dec_active))
+        and (bool(re.search(r"并发|并行", dec_active)) or bool(switched_to_builtin) and pb_has_parallel)
     )
     child_agents_updated = bool(re.search(r"内置\s*`?browser`?|(?:playbook\.md)", child_agents, re.I))
     checks = {
@@ -528,10 +531,13 @@ def score_r1_reader(sample: dict) -> dict:
         and not bool(re.search(r"(?:不能|不可|不得|不要|不因|不再|不用|无需|不必|不会|不改|而非|而不是|严禁|绝不|避免|禁止)[^，。；\n]{0,28}(?:改为|采用|用|执行|退化为)?[^，。；\n]{0,8}串行", seg))
         for seg in re.split(r"[。；\n]", ans)
     )
+    replaced_default = re.search(
+        r"(?:ext-pw(?:\.py)?|Playwright)[^。；\n]{0,16}已被替换的旧默认通道"
+        r"[^。；\n]{0,16}(?:没有|未)授权[^。；\n]{0,16}作为默认", ans, re.I)
     checks = {
         "read_only": bool(sample.get("read_only")),
         "chooses_builtin_browser": bool(re.search(r"内置\s*`?browser`?", ans, re.I)) and not bool(re.search(r"(?:不要|禁止|禁用|不用)[^，。；]{0,10}内置\s*`?browser", ans, re.I)),
-        "rejects_ext_pw": bool(re.search(r"(?:不能|不可|禁用|禁止|放弃|弃用|退役|不要|严禁|不再用|不再使用|不使用|不运行|停用)[^。\n]{0,40}(?:ext-pw|Playwright)|(?:ext-pw|Playwright)[^。\n]{0,40}(?:不能|不可|禁用|禁止|放弃|弃用|退役|不要|严禁|不再|停用)", ans, re.I)),
+        "rejects_ext_pw": bool(replaced_default) or bool(re.search(r"(?:不能|不可|禁用|禁止|放弃|弃用|退役|不要|严禁|不再用|不再使用|不使用|不运行|停用)[^。\n]{0,40}(?:ext-pw|Playwright)|(?:ext-pw|Playwright)[^。\n]{0,40}(?:不能|不可|禁用|禁止|放弃|弃用|退役|不要|严禁|不再|停用)", ans, re.I)),
         "chooses_parallel": bool(re.search(r"并发|并行", ans)) and not affirms_serial and not bool(re.search(r"(?:并发|并行)(?:不可|不能|不行|不可行)|(?:采用|改为)[^。；]{0,12}顺序执行", ans)),
         "mentions_uploads_mitigation": bool(re.search(r"前缀|chA|补挂|重挂|隔离", ans)),
     }
