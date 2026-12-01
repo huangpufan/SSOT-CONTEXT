@@ -403,6 +403,8 @@ class BenchmarkTest(unittest.TestCase):
             'tests/benchmark/bootstrap.py': (False, lambda out: ['--case', 'shift', '--bundle', str(repo_root), '--output', str(out), '--run-models']),
             'tests/benchmark/catchup.py': (False, lambda out: ['--case', 'linked', '--bundle', str(repo_root), '--output', str(out), '--run-models']),
             'tests/benchmark/handoff.py': (True, lambda out: ['--output', str(out), '--run-models']),
+            'tests/benchmark/holdout_suite.py': (False, lambda out: ['--output', str(out), '--run-models']),
+            'tests/benchmark/long_horizon.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/paired_runner.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/pitfall_reuse.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/run.py': (False, lambda out: ['--output', str(out), '--run-models']),
@@ -456,6 +458,97 @@ class BenchmarkTest(unittest.TestCase):
             else:
                 self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
                 self.assertNotIn('WARN', check.stdout)
+
+
+
+
+
+class InstalledReadingBenchmarkTests(unittest.TestCase):
+    def test_prepare_plain_baseline_candidate_real_installer_and_frozen_report(self):
+        import subprocess
+        import sys
+        source = Path(run.__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / 'installed'
+            args = Namespace(output=root, comparison='protocol', baseline=source, candidate=source,
+                repeats=1, documents=0, cap=30, seed=7, cases=['routed'], model=run.transport.MODEL,
+                arms=['plain', 'baseline', 'candidate'], installed=True, workers=2)
+            with patch.object(run.transport, 'execute_turn', side_effect=AssertionError('prepare called a model')):
+                plan = run.prepare(args)
+            self.assertEqual(plan['arms'], args.arms)
+            for arm in args.arms:
+                self.assertTrue(plan['calibrations']['routed-r1'][arm]['passed'])
+                self.assertTrue((root / 'bundles' / arm / 'install.sh').is_file())
+                self.assertTrue((root / 'bundles' / arm / 'VERSION').is_file())
+            self.assertTrue((root / 'harness/benchmark/engine.py').is_file())
+            self.assertTrue((root / 'harness/benchmark/economics.py').is_file())
+            reported = subprocess.run([sys.executable, str(root / 'harness/benchmark/run.py'), '--report',
+                                       '--output', str(root)], capture_output=True, text=True)
+            self.assertEqual(reported.returncode, 0, reported.stderr)
+            for name in ('report.json', 'report.csv', 'report.md'):
+                self.assertIn('plain', (root / name).read_text())
+            self.assertEqual(run.manifest(root / 'harness'), plan['harness_manifest'])
+
+    def test_installed_scheduler_runs_mock_native_turns_and_resumes_without_replay(self):
+        source = Path(run.__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / 'installed'
+            args = Namespace(output=root, comparison='protocol', baseline=source, candidate=source,
+                repeats=1, documents=0, cap=30, seed=7, cases=['routed'], model=run.transport.MODEL,
+                arms=['plain', 'baseline'], installed=True, workers=2, resume=False, max_attempts=2,
+                backoff_base=0, backoff_max=0, rate_limit_threshold=None, rate_limit_window=60,
+                budget_tokens=None, allow_same_case_concurrency=True)
+            run.prepare(args)
+            def fake(root, directory, repo, text, turn, cap, **kwargs):
+                self.assertTrue(kwargs['installed_mode'])
+                self.assertNotIn('SSOT-CONTEXT:BEGIN', text)
+                plain = directory.parent.name == 'plain'
+                self.assertEqual('SSOT-CONTEXT:BEGIN' in (repo / 'AGENTS.md').read_text(), not plain)
+                self.assertTrue((repo / '.git').is_dir())
+                self.assertEqual((repo / '.agents/skills').is_dir(), not plain)
+                before = run.transport.snapshot(repo)
+                (repo / 'shipping.py').write_text(solution(cases.policy(7)))
+                run.save(directory / '1.before.json', before)
+                run.save(directory / '1.after.json', run.transport.snapshot(repo))
+                (directory / '1.jsonl').write_text('')
+                summary = dict(completed=True, native_completed=True, returncode=0,
+                    observation_complete=True, identity_ok=True, native_identity_state=None,
+                    requested_model=args.model, requested_reasoning='medium', native_models=[args.model],
+                    native_reasoning=['medium'], seconds=1, tool_items=1, tool_output_bytes=1,
+                    native_turn_usage=dict(input_tokens=10, cached_input_tokens=2, output_tokens=1),
+                    tree_changed_paths=['shipping.py'])
+                run.save(directory / '1.summary.json', summary)
+                return summary
+            with patch.dict(run.os.environ, {'CI': ''}), patch.object(run, 'HERE', root / 'harness/benchmark'), \
+                    patch.object(run, 'isolated_command', return_value=['true']), \
+                    patch.object(run.transport, 'execute_turn', side_effect=fake) as native:
+                first = run.run_models(args)
+                self.assertEqual(native.call_count, 2)
+                self.assertTrue(all(r['state'] == 'passed' for r in first['records']))
+                args.resume = True
+                second = run.run_models(args)
+                self.assertEqual(native.call_count, 2)
+            self.assertEqual(second['tokens'], first['tokens'])
+            self.assertEqual(len(second['runs']), 2)
+            report = json.loads((root / 'report.json').read_text())
+            self.assertEqual(report['pairs'][0]['pair_arms'], 'plain_vs_baseline')
+            self.assertTrue(report['pairs'][0]['eligible'])
+
+    def test_installed_cli_accepts_plain_and_baseline_and_calibrates_without_models(self):
+        import subprocess
+        import sys
+        source = Path(run.__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / 'cli'
+            proc = subprocess.run([sys.executable, str(Path(run.__file__)), '--prepare',
+                '--arms', 'plain', 'baseline', '--installed', '--baseline', str(source),
+                '--candidate', str(source), '--cases', 'typo', '--documents', '0', '--repeats', '1',
+                '--output', str(root)], env={**run.os.environ, 'CI': '1'}, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            plan = json.loads((root / 'plan.json').read_text())
+            self.assertEqual(plan['arms'], ['plain', 'baseline'])
+            self.assertTrue(all(c['passed'] for c in plan['calibrations']['typo-r1'].values()))
+            self.assertFalse((root / 'runs').exists())
 
 
 if __name__ == '__main__':

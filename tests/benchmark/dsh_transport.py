@@ -464,6 +464,47 @@ def dsh_identity_matches(parsed_session, model, reasoning):
     )
 
 
+def transport_error_fields(stderr, events, *, failed, timed_out):
+    """Only error envelopes and failed-process stderr are transport evidence."""
+    texts = [stderr] if failed else []
+
+    def visit(value, error=False):
+        if isinstance(value, dict):
+            error = error or value.get('type') in ('error', 'turn.failed') or value.get('isError') is True
+            for key, child in value.items():
+                if error and key.lower().replace('_', '-') == 'retry-after':
+                    texts.append(f'Retry-After: {child}')
+                elif error and key in ('status', 'status_code', 'http_status', 'code') and type(child) is int:
+                    texts.append(str(child))
+                elif key in ('error', 'message') or error:
+                    if isinstance(child, str):
+                        texts.append(child)
+                    else:
+                        visit(child, True)
+                elif isinstance(child, (dict, list)):
+                    visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child, error)
+        elif error and isinstance(value, str):
+            texts.append(value)
+
+    visit(events)
+    text = '\n'.join(texts)
+    status, kind = None, None
+    if re.search(r'\b429\b|rate[ _-]?limit|too many requests', text, re.I):
+        status, kind = 429, 'rate_limit'
+    elif re.search(r'\b(?:500|502|503|529)\b|internal server error|bad gateway|service unavailable|overloaded', text, re.I):
+        match = re.search(r'\b(500|502|503|529)\b', text)
+        status, kind = int(match.group(1)) if match else None, 'transient_5xx'
+    elif re.search(r'\beof\b|connection reset|broken pipe|remote disconnected|stream closed before', text, re.I):
+        kind = 'transient_eof'
+    retry = re.search(r'retry[ _-]after[\s\"\']*[:=][\s\"\']*([^\r\n\"}]+)', text, re.I)
+    return {'http_status': status, 'error_kind': kind, 'transient_error': bool(kind) and not timed_out,
+            'rate_limited': kind == 'rate_limit' and not timed_out,
+            'retry_after': retry.group(1).strip() if retry else None}
+
+
 def execute_turn(
     run_dir: Path,
     repo: Path,
@@ -553,6 +594,7 @@ def execute_turn(
     (run_dir / f"{turn}.jsonl").write_text(stdout, encoding="utf-8")
     (run_dir / f"{turn}.stderr.txt").write_text(stderr, encoding="utf-8")
 
+    stream_events = []
     stream_session_id = None
     stream_final_answer = ""
     stream_final_reason = None
@@ -563,6 +605,7 @@ def execute_turn(
             continue
         if not isinstance(ev, dict):
             continue
+        stream_events.append(ev)
         if ev.get("type") == "session" and isinstance(ev.get("sessionId"), str):
             stream_session_id = ev["sessionId"]
         elif ev.get("type") == "final":
@@ -615,12 +658,22 @@ def execute_turn(
     identity_ok = bool(parsed) and all(
         dsh_identity_matches(item, model, reasoning) for item in [parsed, *subagent_parsed]
     )
-    rate_text = stderr if rc else ""
-    rate_limited = bool(re.search(r"(?:\b429\b|rate[ -]?limit)", rate_text, re.I))
-    retry_header = re.search(r"retry-after\s*:\s*([^\r\n]+)", rate_text, re.I)
+    if not parsed or not parsed.get('native_models') or not parsed.get('native_reasoning'):
+        identity_state = 'observer_failure'
+    elif any(v != model and not v.endswith('/' + model)
+             for item in [parsed, *subagent_parsed]
+             for v in item.get('native_models', []) + item.get('native_response_models', [])):
+        identity_state = 'model_mismatch'
+    elif any(item.get('native_reasoning') != [reasoning] for item in [parsed, *subagent_parsed]):
+        identity_state = 'reasoning_mismatch'
+    else:
+        identity_state = None
+    timed_out = timed_out or rc == 124
+    failure = transport_error_fields(stderr, stream_events,
+        failed=rc != 0 or not parsed.get('native_completed'), timed_out=timed_out)
     summary = {
-        "http_status": 429 if rate_limited else None,
-        "retry_after": retry_header.group(1).strip() if retry_header else None,
+        **failure,
+        "native_identity_state": identity_state,
         "identity_ok": identity_ok,
         "host": "dsh",
         "requested_provider": provider,

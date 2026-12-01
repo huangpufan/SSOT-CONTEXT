@@ -315,6 +315,47 @@ def run(root, arm, case, turn, cap, model=None):
         raise RuntimeError("Trial incomplete; retain its evidence and diagnose before continuing")
 
 
+def transport_error_fields(stderr, events, *, failed, timed_out):
+    """Only error envelopes and failed-process stderr are transport evidence."""
+    texts = [stderr] if failed else []
+
+    def visit(value, error=False):
+        if isinstance(value, dict):
+            error = error or value.get('type') in ('error', 'turn.failed') or value.get('isError') is True
+            for key, child in value.items():
+                if error and key.lower().replace('_', '-') == 'retry-after':
+                    texts.append(f'Retry-After: {child}')
+                elif error and key in ('status', 'status_code', 'http_status', 'code') and type(child) is int:
+                    texts.append(str(child))
+                elif key in ('error', 'message') or error:
+                    if isinstance(child, str):
+                        texts.append(child)
+                    else:
+                        visit(child, True)
+                elif isinstance(child, (dict, list)):
+                    visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child, error)
+        elif error and isinstance(value, str):
+            texts.append(value)
+
+    visit(events)
+    text = '\n'.join(texts)
+    status, kind = None, None
+    if re.search(r'\b429\b|rate[ _-]?limit|too many requests', text, re.I):
+        status, kind = 429, 'rate_limit'
+    elif re.search(r'\b(?:500|502|503|529)\b|internal server error|bad gateway|service unavailable|overloaded', text, re.I):
+        match = re.search(r'\b(500|502|503|529)\b', text)
+        status, kind = int(match.group(1)) if match else None, 'transient_5xx'
+    elif re.search(r'\beof\b|connection reset|broken pipe|remote disconnected|stream closed before', text, re.I):
+        kind = 'transient_eof'
+    retry = re.search(r'retry[ _-]after[\s\"\']*[:=][\s\"\']*([^\r\n\"}]+)', text, re.I)
+    return {'http_status': status, 'error_kind': kind, 'transient_error': bool(kind) and not timed_out,
+            'rate_limited': kind == 'rate_limit' and not timed_out,
+            'retry_after': retry.group(1).strip() if retry else None}
+
+
 def execute_turn(root, run_dir, repo, prompt, turn, cap, sandbox_command=None,
                  codex_home=None, capture_checkpoints=True, interrupt_when=None, model=None,
                  allow_no_git=False, installed_mode=False, launch_dir=None, reasoning=REASONING):
@@ -402,10 +443,10 @@ def execute_turn(root, run_dir, repo, prompt, turn, cap, sandbox_command=None,
     native_completed = any(e.get("type") == "turn.completed" for e in events)
     observation_complete = not observation_errors and not any(v.get("kind") == "unavailable"
         for tree in (tree_before, tree_after) for v in tree.values())
-    rate_text = (run_dir / f"{turn}.stderr").read_text(encoding="utf-8", errors="replace") if code else ""
-    rate_limited = bool(re.search(r"(?:\b429\b|rate[ -]?limit)", rate_text, re.I))
-    retry_header = re.search(r"retry-after\s*:\s*([^\r\n]+)", rate_text, re.I)
-    summary = {"http_status": 429 if rate_limited else None, "retry_after": retry_header.group(1).strip() if retry_header else None,
+    failure = transport_error_fields(
+        (run_dir / f"{turn}.stderr").read_text(encoding="utf-8", errors="replace"), events,
+        failed=code != 0 or not native_completed, timed_out=code == 124)
+    summary = {**failure, "timed_out": code == 124,
                "requested_model": model, "requested_reasoning": reasoning,
                "allow_no_git": allow_no_git, "installed_mode": installed_mode,
                "workspace_root": str(repo), "launch_dir": str(launch_dir),

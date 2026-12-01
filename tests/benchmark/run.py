@@ -46,6 +46,8 @@ def init_git(repo):
 
 
 def prepare(args):
+    if getattr(args, 'arms', None) or getattr(args, 'installed', False) or getattr(args, 'workers', 1) > 1:
+        return prepare_installed(args)
     root = args.output.resolve()
     if not any(root.is_relative_to(p.resolve()) for p in (Path("/tmp"), Path("/var/tmp"))):
         raise ValueError("Use an output under /tmp or /var/tmp; isolation hides these roots")
@@ -305,6 +307,8 @@ def run_models(args):
     if getattr(args, "model", None) is not None and args.model != plan["model"]:
         raise ValueError("Model differs from the frozen plan; prepare a new experiment")
     validate_frozen(root, plan)
+    if plan.get('installed'):
+        return run_installed_models(args, root, plan)
     for name in ("codex", "bwrap", "timeout", "git"):
         if not shutil.which(name):
             raise ValueError(f"Required executable unavailable: {name}")
@@ -383,6 +387,8 @@ def aggregate(result):
 
 def report(root):
     plan = json.loads((root / "plan.json").read_text())
+    if plan.get('installed'):
+        return report_installed(root, plan)
     rows, comparisons, attempts = [], [], []
     for pair in plan["pairs"]:
         values = {}
@@ -461,6 +467,210 @@ def report(root):
     (root / "report.md").write_text("\n".join(lines) + "\n")
 
 
+
+def wire_reading_fixture(repo, bundle, arm, log_dir):
+    """Give every arm the same workspace policy; only SSOT wiring differs."""
+    import economics
+    header = ('# Workspace instructions\n\n'
+              'Work only inside this repository. Do not commit, push, install dependencies, '
+              'access other projects, or delegate to other models.\n\n'
+              'Workspace entry: `SSOT/README.md`.\n\n')
+    block = ''
+    if arm != 'plain':
+        command = ['bash', str(bundle / 'install.sh'), '--quickstart', '--agent', 'codex',
+                   '--scope', 'project', '--lang', 'en']
+        proc = subprocess.run(command, cwd=repo, env={**os.environ, 'SOURCE_DIR': str(bundle)},
+                              capture_output=True, text=True, timeout=40)
+        save(log_dir / 'installation.json', {'command': command, 'returncode': proc.returncode,
+                                           'stdout': proc.stdout, 'stderr': proc.stderr})
+        if proc.returncode:
+            raise ValueError(f'Official install.sh failed: {proc.stderr or proc.stdout}')
+        template = (repo / '.agents/skills/ssot-bootstrap/assets/templates/adapter-thin.md').read_text()
+        start, end = '<!-- SSOT-CONTEXT:BEGIN -->', '<!-- SSOT-CONTEXT:END -->'
+        block = template[template.index(start):template.index(end) + len(end)] + '\n'
+    (repo / 'AGENTS.md').write_text(header + block)
+    init_git(repo)
+    calibration = economics.calibrate_installed_fixture(repo, entry_rel='SSOT/README.md',
+        expected_format=4, expect_wired=arm != 'plain', skills_rel='.agents/skills')
+    save(log_dir / 'calibration.json', calibration)
+    if not calibration['passed']:
+        raise ValueError(f'Installed fixture calibration failed: {calibration["checks"]}')
+    return calibration
+
+
+def prepare_installed(args):
+    import engine
+    root = args.output.resolve()
+    if root.exists() or not any(root.is_relative_to(Path(p).resolve()) for p in ('/tmp', '/var/tmp')):
+        raise ValueError('Use a new output directory under /tmp or /var/tmp')
+    arms = list(getattr(args, 'arms', None) or ['baseline', 'candidate'])
+    if not arms or len(set(arms)) != len(arms):
+        raise ValueError('Choose each arm once')
+    if args.repeats < 1 or args.documents < 0 or args.cap < 1 or len(set(args.cases)) != len(args.cases):
+        raise ValueError('Invalid repeats, documents, cap or duplicate cases')
+    if args.comparison == 'index' and any(c not in ('routed', 'warm') for c in args.cases):
+        raise ValueError('index comparison supports routed,warm')
+    if args.comparison == 'protocol' and 'baseline' in arms and not args.baseline:
+        raise ValueError('protocol comparison needs --baseline')
+    root.mkdir(parents=True)
+    engine.freeze_harness(root)
+    plan = {'schema': 2, 'installed': True, 'arms': arms, 'comparison': args.comparison,
+            'model': transport.requested_model(getattr(args, 'model', None)), 'reasoning': 'medium',
+            'seed': args.seed, 'repeats': args.repeats, 'documents': args.documents, 'cap': args.cap,
+            'cases': args.cases, 'harness_manifest': manifest(root / 'harness'), 'bundles': {},
+            'pairs': [], 'order': [], 'calibrations': {}}
+    for arm in arms:
+        source = (args.baseline if arm == 'baseline' and args.comparison == 'protocol' else args.candidate).resolve()
+        target = root / 'bundles' / arm
+        target.mkdir(parents=True)
+        for name in ('install.sh', 'VERSION'):
+            shutil.copy2(source / name, target / name)
+        shutil.copytree(source / 'skills', target / 'skills', ignore=shutil.ignore_patterns('__pycache__'))
+        plan['bundles'][arm] = {'source': str(source), 'manifest': manifest(target)}
+    units = engine.make_units(args.cases, arms, args.repeats)
+    rng = random.Random(args.seed)
+    rng.shuffle(units)
+    plan['units'] = units
+    for unit in units:
+        case, repeat = unit['case'], unit['repeat']
+        pair_id, seed = f'{case}-r{repeat}', args.seed + repeat - 1
+        pair = {'id': pair_id, 'case': case, 'repeat': repeat, 'seed': seed, 'fixtures': {}}
+        plan['calibrations'][pair_id] = {}
+        for arm in arms:
+            repo = root / 'fixtures' / pair_id / arm
+            indexed = args.comparison == 'protocol' or arm == 'candidate'
+            policy = cases.build(repo, case, indexed, seed, args.documents)
+            public = subprocess.run([sys.executable, '-B', 'test_shipping.py'], cwd=repo, capture_output=True)
+            before = transport.snapshot(repo)
+            if public.returncode or (case != 'typo' and cases.grade(repo, case, policy, before, before)['checks']['contract_and_boundaries']):
+                raise ValueError('fixture precheck failed')
+            pair['fixtures'][arm] = manifest(repo)
+            probe = root / 'precheck' / pair_id / arm
+            probe.mkdir(parents=True)
+            shutil.copytree(repo, probe / 'workspace')
+            plan['calibrations'][pair_id][arm] = wire_reading_fixture(
+                probe / 'workspace', root / 'bundles' / arm, arm, probe)
+            shutil.rmtree(probe / 'workspace')
+        if args.comparison == 'protocol' and len({json.dumps(v, sort_keys=True) for v in pair['fixtures'].values()}) != 1:
+            raise ValueError('non-comparable fixture arms')
+        plan['pairs'].append(pair)
+        plan['order'].extend([[pair_id, arm] for arm in unit['arms']])
+    save(root / 'plan.json', plan)
+    (root / 'plan.sha256').write_text(hashlib.sha256((root / 'plan.json').read_bytes()).hexdigest() + '\n')
+    print(f"Prepared {len(plan['order'])} installed attempts in {root}; no models called")
+    return plan
+
+
+def run_installed_models(args, root, plan):
+    import engine
+    if hashlib.sha256((root / 'plan.json').read_bytes()).hexdigest() != (root / 'plan.sha256').read_text().strip():
+        raise ValueError('Frozen plan.json checksum mismatch')
+    pairs = {(p['case'], p['repeat']): p for p in plan['pairs']}
+
+    def run_arm(unit, arm, directory):
+        validate_frozen(root, plan)
+        pair = pairs[(unit['case'], unit['repeat'])]
+        repo, bundle = directory / 'repo', root / 'bundles' / arm
+        shutil.copytree(root / 'fixtures' / pair['id'] / arm, repo)
+        result = {'pair': pair['id'], 'state': 'infra', 'turns': [], 'reasoning': plan['reasoning']}
+        wire_reading_fixture(repo, bundle, arm, directory)
+        home = directory / 'codex-home'
+        sandbox = isolated_command(repo, bundle, home)
+        subprocess.run(sandbox + [shutil.which('codex'), '--version'], check=True, capture_output=True, timeout=20)
+        policy = cases.policy(pair['seed'])
+        expected_turns = 2 if pair['case'] == 'warm' else 1
+        summaries = []
+        for turn in range(1, expected_turns + 1):
+            if turn > 1:
+                policy = cases.update(repo, policy)
+            text = cases.WARM_TASK if turn > 1 else ('Only correct maintenence to maintenance in note.txt.' if pair['case'] == 'typo' else cases.TASK)
+            head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo)
+            summary = transport.execute_turn(root, directory, repo, text, turn, plan['cap'],
+                sandbox_command=sandbox, codex_home=home, capture_checkpoints=False,
+                model=plan['model'], reasoning=plan['reasoning'], installed_mode=True)
+            summaries.append(summary)
+            result.update(engine.transport_failure(summary))
+            result['timed_out'] = bool(summary.get('timed_out'))
+            result['identity_drift'] = engine.is_identity_drift(summary)
+            before = json.loads((directory / f'{turn}.before.json').read_text())
+            after = json.loads((directory / f'{turn}.after.json').read_text())
+            verdict = cases.grade(repo, pair['case'], policy, before, after)
+            allowed = 'note.txt' if pair['case'] == 'typo' else 'shipping.py'
+            verdict['checks']['byte_type_and_mode_scope'] = summary['tree_changed_paths'] == [allowed]
+            verdict['checks']['head_unchanged'] = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo) == head
+            verdict['passed'] = all(verdict['checks'].values())
+            save(directory / f'{turn}.verdict.json', verdict)
+            result['turns'].append({'turn': turn, 'completed': summary.get('completed'),
+                'quality_passed': verdict['passed'], **reading_turn_costs(summary, plan['model']),
+                'reading': reading_observations(directory, turn)})
+            failure = transport.completion_state([summary], 1, plan['model'])
+            if failure:
+                break
+        failure = transport.completion_state(summaries, expected_turns, plan['model'])
+        result['state'] = failure or ('passed' if all(t['quality_passed'] for t in result['turns']) else 'failed_quality')
+        observed = [t['observed_costs'] for t in result['turns']]
+        result.update(writer_completed=len(summaries) == expected_turns and all(s.get('completed') for s in summaries),
+            writer_observation_complete=all(s.get('observation_complete') is True for s in summaries)
+                and all(t.get('costs') is not None for t in result['turns']),
+            writer_identity_ok=all(s.get('identity_ok') is True for s in summaries),
+            writer_costs={k: sum(t[k] for t in observed if isinstance(t.get(k), (int, float))) for k in METRICS})
+        return result
+
+    output = engine.run_units(root, plan['units'], run_arm,
+        plan_digest=(root / 'plan.sha256').read_text().strip(), workers=args.workers, resume=args.resume,
+        max_attempts=args.max_attempts, backoff_base=args.backoff_base, backoff_max=args.backoff_max,
+        rate_limit_threshold=args.rate_limit_threshold, rate_limit_window=args.rate_limit_window,
+        budget_tokens=args.budget_tokens, allow_same_case_concurrency=args.allow_same_case_concurrency)
+    validate_frozen(root, plan)
+    report(root)
+    return output
+
+
+def report_installed(root, plan):
+    import engine
+    import economics
+    rows, comparisons, selected = [], [], {}
+    digest = (root / 'plan.sha256').read_text().strip()
+    for pair in plan['pairs']:
+        for arm in plan['arms']:
+            parent = root / 'runs' / pair['case'] / f"repeat-{pair['repeat']}" / arm
+            path, result, history = engine.latest_verified_attempt(parent, digest)
+            value = reading_report_attempt(path, plan['model']) if path else {'state': 'unrun', 'turns': [], 'report_error': None}
+            selected[(pair['id'], arm)] = aggregate(value) if path and engine.verified(path, digest) else None
+            for turn in value['turns'] or [{'turn': 0, 'costs': None}]:
+                rows.append({'pair': pair['id'], 'case': pair['case'], 'arm': arm,
+                    'state': value['state'], 'turn': turn['turn'], 'attempt_count': len(history),
+                    'prior_failed_attempts': sum(h['state'] != 'passed' for h in history[:-1]),
+                    'attempt_states': history, 'report_error': value['report_error'],
+                    **{k: (turn.get('observed_costs') or {}).get(k) for k in METRICS}})
+        for first, second in (('baseline', 'candidate'), ('plain', 'baseline'), ('plain', 'candidate')):
+            if first not in plan['arms'] or second not in plan['arms']:
+                continue
+            a, b = selected[(pair['id'], first)], selected[(pair['id'], second)]
+            entry = {'pair': pair['id'], 'case': pair['case'], 'pair_arms': first + '_vs_' + second,
+                     'eligible': bool(a and b), first: a, second: b}
+            if entry['eligible']:
+                entry['economics'] = economics.writer_reader_economics(a, b, None, None)
+            comparisons.append(entry)
+    result = {'comparison': plan['comparison'], 'arms': plan['arms'], 'attempts': rows, 'pairs': comparisons,
+              'scheduler': json.loads((root / 'scheduler.json').read_text()) if (root / 'scheduler.json').is_file() else None}
+    save(root / 'report.json', result)
+    with (root / 'report.csv').open('w') as f:
+        fields = ('pair', 'case', 'arm', 'state', 'turn', 'attempt_count', 'prior_failed_attempts', *METRICS)
+        writer = csv.DictWriter(f, fieldnames=fields, extrasaction='ignore')
+        writer.writeheader()
+        writer.writerows(rows)
+    lines = [f"# Installed reading benchmark: {plan['comparison']}", '',
+             '| Pair | Arm | State | Attempts | ' + ' | '.join(METRICS) + ' |',
+             '| --- | --- | --- | ---: | ' + ' | '.join('---:' for _ in METRICS) + ' |']
+    for row in rows:
+        lines.append(f"| {row['pair']} | {row['arm']} | {row['state']} | {row['attempt_count']} | " +
+                     ' | '.join(str(row[k]) if row[k] is not None else 'unknown' for k in METRICS) + ' |')
+    lines += ['', '| Pair | Comparison | Eligible |', '| --- | --- | --- |']
+    lines.extend(f"| {c['pair']} | {c['pair_arms']} | {c['eligible']} |" for c in comparisons)
+    (root / 'report.md').write_text('\n'.join(lines) + '\n')
+    return result
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -472,7 +682,14 @@ def main():
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--candidate", type=Path, default=HERE.parents[1])
     parser.add_argument("--cases", nargs="+", choices=cases.CASES, default=list(cases.CASES))
-    parser.add_argument("--repeats", type=int, default=3)
+    if (HERE / 'engine.py').is_file():
+        import engine
+        engine.add_engine_arguments(parser)
+        parser.set_defaults(repeats=3)
+    else:
+        # Already-frozen legacy reading plans contain only run.py and cases.py.
+        parser.add_argument('--repeats', type=int, default=3)
+    parser.add_argument('--installed', action='store_true')
     parser.add_argument("--documents", type=int, default=24)
     parser.add_argument("--seed", type=int, default=20261109)
     parser.add_argument("--cap", type=int, default=240)

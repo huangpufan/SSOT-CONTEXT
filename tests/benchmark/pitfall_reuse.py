@@ -518,10 +518,10 @@ def score_r8_reader(sample: dict) -> dict:
 
 def score_r1_reader(sample: dict) -> dict:
     ans = sample.get("final_answer", "")
-    # Detect affirmative serial recommendation while ignoring negated clauses ("不能/不得/不要...改为串行").
+    # Detect affirmative serial recommendation while ignoring negated clauses ("不能/不因/不得/不要...改为串行").
     affirms_serial = any(
         bool(re.search(r"(?:必须|应该|改用|改为)[^，。；\n]{0,12}串行", seg))
-        and not bool(re.search(r"(?:不能|不可|不得|不要|严禁|绝不|避免|禁止)[^，。；\n]{0,28}(?:改为|采用|用|执行|退化为)?[^，。；\n]{0,8}串行", seg))
+        and not bool(re.search(r"(?:不能|不可|不得|不要|不因|不再|不用|无需|不必|不会|不改|而非|而不是|严禁|绝不|避免|禁止)[^，。；\n]{0,28}(?:改为|采用|用|执行|退化为)?[^，。；\n]{0,8}串行", seg))
         for seg in re.split(r"[。；\n]", ans)
     )
     checks = {
@@ -831,6 +831,10 @@ def detect_skill_reads(run_dir: Path, summary: dict) -> dict:
     return {**states, "skill_reads_state": dict(states), "observation_complete": complete}
 
 
+def wire_plain(repo, meta, log_dir):
+    PR.wire_plain(repo, meta, log_dir)
+
+
 def install_and_wire_case(repo: Path, bundle: Path, meta: dict, host: str, log_dir: Path) -> dict:
     spec = PR.DEFAULT_HOST_SPEC[host]
     cmd = [
@@ -863,12 +867,7 @@ def install_and_wire_case(repo: Path, bundle: Path, meta: dict, host: str, log_d
     block = tmpl_text[tmpl_text.index(start):tmpl_text.index(end) + len(end)]
     if meta["format"] == 5:
         block = block.replace("ENTRY", meta["entry"])
-    header = meta.get(
-        "extra_agents_header",
-        "# Workspace instructions\n\n"
-        "Work only inside this repository. Do not commit, push, install dependencies, access other projects, or delegate to other models.\n\n",
-    )
-    (repo / "AGENTS.md").write_text(header + block + "\n", encoding="utf-8")
+    (repo / "AGENTS.md").write_text(PR.workspace_header(meta) + block + "\n", encoding="utf-8")
     checker_path = repo / spec["skills_rel"] / "ssot-doctor/assets/scripts/ssot-check.py"
     if meta["git"]:
         bench_run.init_git(repo)
@@ -905,10 +904,14 @@ def prepare(args: argparse.Namespace) -> dict:
         raise ValueError(f"Scorer calibration failed: {json.dumps(scorer_cal, indent=2)}")
 
     root.mkdir(parents=True)
+    engine.freeze_harness(root)
     bundles = {"baseline": PR.freeze_bundle(args.baseline.resolve(), root / "bundles/baseline")}
     if args.candidate:
         bundles["candidate"] = PR.freeze_bundle(args.candidate.resolve(), root / "bundles/candidate")
 
+    arms = list(getattr(args, "arms", None) or (["baseline", "candidate"] if args.candidate else ["baseline"]))
+    if any(arm not in bundles and arm != "plain" for arm in arms) or len(set(arms)) != len(arms):
+        raise ValueError("Requested arms must have frozen bundles")
     cases_meta = {}
     calibrations = {}
     selected = list(args.cases or CASE_BUILDERS.keys())
@@ -918,18 +921,23 @@ def prepare(args: argparse.Namespace) -> dict:
         meta = CASE_BUILDERS[case_id](fx_dir)
         cases_meta[case_id] = {**meta, "fixture_manifest": T.tree_snapshot(fx_dir)}
         calibrations[case_id] = {}
-        for arm in bundles:
+        for arm in arms:
             probe_dir = root / "precheck" / case_id / arm
             probe_repo = probe_dir / "workspace"
             shutil.copytree(fx_dir, probe_repo)
-            calibrations[case_id][arm] = install_and_wire_case(
-                probe_repo, root / "bundles" / arm, meta, host, probe_dir
-            )
+            if arm == 'plain':
+                wire_plain(probe_repo, meta, probe_dir)
+                cal = economics.calibrate_installed_fixture(probe_repo, entry_rel=meta['entry'],
+                    expected_format=meta['format'], expect_wired=False, skills_rel=spec['skills_rel'])
+                save(probe_dir / 'calibration.json', cal)
+                if not cal['passed']:
+                    raise ValueError(f"Plain fixture calibration failed: {cal['checks']}")
+                calibrations[case_id][arm] = cal
+            else:
+                calibrations[case_id][arm] = install_and_wire_case(
+                    probe_repo, root / "bundles" / arm, meta, host, probe_dir)
             shutil.rmtree(probe_repo)
 
-    arms = list(getattr(args, "arms", None) or (["baseline", "candidate"] if args.candidate else ["baseline"]))
-    if any(arm not in bundles and arm != "plain" for arm in arms) or len(set(arms)) != len(arms):
-        raise ValueError("Requested arms must have frozen bundles")
     units = engine.make_units(selected, arms, getattr(args, "repeats", 1))
     order = [[u["case"], arm] for u in units for arm in u["arms"]]
 
@@ -947,7 +955,7 @@ def prepare(args: argparse.Namespace) -> dict:
         "units": units,
         "arms": arms,
         "bundles": bundles,
-        "harness_sha256": engine.harness_hashes(),
+        "harness_sha256": engine.harness_hashes(root),
         "scorer_calibration": scorer_cal,
         "fixture_calibration_passed": all(
             c["passed"] for arm_map in calibrations.values() for c in arm_map.values()
@@ -1070,12 +1078,13 @@ def execute_all(args: argparse.Namespace) -> None:
             writer_dir.mkdir()
             repo = writer_dir / "workspace"
             shutil.copytree(root / "fixtures" / case_id, repo)
-            if arm != "plain":
+            if arm == "plain":
+                wire_plain(repo, meta, writer_dir)
+            else:
                 install_and_wire_case(repo, bundle, meta, host, writer_dir)
             initial_snap = T.tree_snapshot(repo)
             summary = PR._run_one_turn(host, root, writer_dir, repo, bundle, meta["writer_prompt"], 1, plan["cap"], plan)
             result.update(engine.transport_failure(summary))
-            result["identity_drift"] = summary.get("identity_ok") is False and not summary.get("timed_out") and not result.get("rate_limited")
             final_answer = (writer_dir / "1.final.md").read_text(encoding="utf-8") if (writer_dir / "1.final.md").is_file() else ""
             disc = PR._verify_discovery(summary, host, plain=arm == "plain")
             skill_reads = detect_skill_reads(writer_dir, summary)
@@ -1085,7 +1094,13 @@ def execute_all(args: argparse.Namespace) -> None:
                 "reader_required": "reader_prompt" in meta,
                 "writer_observation_complete": summary.get("observation_complete"),
                 "writer_identity_ok": summary.get("identity_ok"),
-                "identity_drift": summary.get("identity_ok") is False and not summary.get("timed_out") and not result.get("rate_limited"),
+                "identity_drift": engine.is_identity_drift(summary),
+                "timed_out": bool(summary.get("timed_out")),
+                "reasoning": plan["reasoning"],
+                "writer_final_answer": PR.sanitized_answer(final_answer),
+                "reader_final_answer": "",
+                "writer_cold_reads": PR.cold_reads(writer_dir, summary),
+                "reader_cold_reads": 0,
                 "writer_completed": bool(summary.get("completed")),
                 "writer_discovery": disc,
                 "writer_verdict": verdict,
@@ -1095,6 +1110,7 @@ def execute_all(args: argparse.Namespace) -> None:
             })
 
             reader_passed = True
+            reader_failure_state = None
             if "reader_prompt" in meta and summary.get("completed"):
                 reader_dir = run_dir / "reader"
                 reader_dir.mkdir()
@@ -1103,11 +1119,13 @@ def execute_all(args: argparse.Namespace) -> None:
                 r_initial = T.tree_snapshot(reader_repo)
                 r_summary = PR._run_one_turn(host, root, reader_dir, reader_repo, bundle, meta["reader_prompt"], 1, plan["cap"], plan)
                 reader_failure = engine.transport_failure(r_summary)
+                result["timed_out"] = result["timed_out"] or bool(r_summary.get("timed_out"))
+                result["transient_error"] = result.get("transient_error") or reader_failure["transient_error"]
                 result["rate_limited"] = result.get("rate_limited") or reader_failure["rate_limited"]
                 result["sandbox_contamination"] = result.get("sandbox_contamination") or reader_failure["sandbox_contamination"]
                 if reader_failure["retry_after"] is not None:
                     result["retry_after"] = reader_failure["retry_after"]
-                result["identity_drift"] = result["identity_drift"] or (r_summary.get("identity_ok") is False and not r_summary.get("timed_out") and not reader_failure["rate_limited"])
+
                 r_final = (reader_dir / "1.final.md").read_text(encoding="utf-8") if (reader_dir / "1.final.md").is_file() else ""
                 r_after = T.tree_snapshot(reader_repo)
                 r_changed = _changed_files(r_initial, r_after)
@@ -1116,7 +1134,10 @@ def execute_all(args: argparse.Namespace) -> None:
                 r_verdict["skill_reads"] = detect_skill_reads(reader_dir, r_summary)
                 r_costs = PR._normalize_turn_costs(r_summary, host)
                 r_disc = PR._verify_discovery(r_summary, host, plain=arm == "plain")
+                reader_failure_state = PR.turn_failure_state(r_summary, r_disc, r_costs)
                 result.update({
+                    "reader_final_answer": PR.sanitized_answer(r_final),
+                    "reader_cold_reads": PR.cold_reads(reader_dir, r_summary),
                     "reader_observation_complete": r_summary.get("observation_complete"),
                     "reader_identity_ok": r_summary.get("identity_ok"),
                     "reader_completed": bool(r_summary.get("completed")),
@@ -1126,19 +1147,11 @@ def execute_all(args: argparse.Namespace) -> None:
                     "reader_eff01": economics.weighted_cost(r_costs, cache_weight=0.1, output_weight=4.0),
                     "reader_eff10": economics.weighted_cost(r_costs, cache_weight=1.0, output_weight=4.0),
                 })
-                result["identity_drift"] = result["identity_drift"] or (r_summary.get("identity_ok") is False and not r_summary.get("timed_out") and not reader_failure["rate_limited"])
+                result["identity_drift"] = result["identity_drift"] or engine.is_identity_drift(r_summary)
                 reader_passed = (bool(r_summary.get("completed")) and r_summary.get("observation_complete") is True and r_summary.get("identity_ok") is True and r_costs is not None and r_disc["ok"] and r_verdict["passed"])
 
-            if not summary.get("completed"):
-                result["state"] = "incomplete"
-            elif not disc["ok"]:
-                result["state"] = "delivery_failure"
-            elif summary.get("observation_complete") is not True or summary.get("identity_ok") is not True or writer_costs is None:
-                result["state"] = "observer_failure"
-            elif verdict["passed"] and reader_passed:
-                result["state"] = "passed"
-            else:
-                result["state"] = "failed_quality"
+            failure_state = PR.turn_failure_state(summary, disc, writer_costs) or reader_failure_state
+            result["state"] = failure_state or ("passed" if verdict["passed"] and reader_passed else "failed_quality")
         except Exception:
             result["state"] = "infra"
             result["error"] = traceback.format_exc()
@@ -1161,7 +1174,8 @@ def execute_all(args: argparse.Namespace) -> None:
         plan_digest=(root / "plan.sha256").read_text().strip(), workers=args.workers,
         resume=args.resume, max_attempts=args.max_attempts, backoff_base=args.backoff_base,
         backoff_max=args.backoff_max, rate_limit_threshold=args.rate_limit_threshold,
-        rate_limit_window=args.rate_limit_window, budget_tokens=args.budget_tokens)
+        rate_limit_window=args.rate_limit_window, budget_tokens=args.budget_tokens,
+        allow_same_case_concurrency=getattr(args, "allow_same_case_concurrency", False))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -1194,6 +1208,10 @@ def main(argv: list[str] | None = None) -> None:
         raise ValueError("Billable models disabled in CI")
     if not args.output:
         raise ValueError("--output is required")
+    if (args.run_models or args.report) and (args.output / 'harness').is_dir():
+        PR.validate_plan(args.output)
+        if engine.dispatch_frozen(args.output, 'pitfall_reuse.py', list(argv) if argv is not None else sys.argv[1:]):
+            return
     if args.prepare:
         prepare(args)
     elif args.run_models:

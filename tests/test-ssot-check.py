@@ -8,6 +8,7 @@ checker as a subprocess, and asserts on its exit code and output. Run:
 
 import ast
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -1332,7 +1333,7 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("`src/late.py` was removed", out)
         self.assertNotIn("`src/early.py` was", out)
-        self.assertIn(f"1 mention(s) of files removed before {start[:8]} are not listed", out)
+        self.assertIn(f"1 mention(s) of missing paths were not removed after {start[:8]}; run without --since to scan earlier history", out)
         code, out = self.run_checker(self.ssot, "--since", "nosuchref")
         self.assertEqual(code, 3, out)
         self.assertIn("--since nosuchref is not a commit", out)
@@ -3599,6 +3600,184 @@ class CheckerTest(unittest.TestCase):
         code, out_f5_ign = self.run_checker(os.path.join(f5_ign, "CONTEXT.md"))
         self.assertEqual(code, 0, out_f5_ign)
         self.assertIn("WARN  AGENTS.md  Codex instruction chain is 33200 bytes", out_f5_ign)
+
+
+    def test_checker_import_interfaces_used_by_repository_tools(self):
+        import runpy
+
+        checker = runpy.run_path(CHECKER)
+        for name in ("link_targets", "resolve", "read_text", "front_matter", "headings",
+                     "anchors", "repository_root", "hard_wrapped_paragraphs"):
+            self.assertTrue(callable(checker.get(name)), "preserve the imported checker helper: " + name)
+        self.assertIn("AGENTS.md", checker["INSTRUCTION_FILES"])
+        self.assertIn("SCHEME_RE", checker)
+        self.assertIn("LINE_ANCHOR_RE", checker)
+
+    def test_checker_size_budget(self):
+        self.assertLess(os.path.getsize(CHECKER), 88000,
+                        "deduplicate checker code before adding features; keep it below 88,000 bytes")
+
+    def test_byte_only_bloat_map_includes_small_sections(self):
+        self.valid()
+        self.write("guide.md", "## Billing\n" + "界" * 9000 + "\n## Tiny\nend\n")
+        out = self.assert_clean()
+        self.assertIn("past the UTF-8 reading budget", out)
+        self.assertIn("; largest: ## Billing 9.0k L1-2, ## Tiny 11c L3-4", out)
+
+    def test_sections_do_not_expand_default_one_hop_boundary(self):
+        import contextlib
+        import io
+        import runpy
+        from unittest.mock import patch
+
+        self.valid()
+        self.write("README.md", README + "\n[First](../first.md)\n")
+        first = os.path.join(self.repo, "first.md")
+        second = os.path.join(self.repo, "second.md")
+        for path, text in ((first, "## First\n[Second](second.md)\n"),
+                           (second, "## Restricted\nprivate\n")):
+            with open(path, "w") as handle:
+                handle.write(text)
+        checker = runpy.run_path(CHECKER)
+        original = checker["read_text"]
+
+        def guarded(path):
+            self.assertNotEqual(os.path.realpath(path), second, "default check must stay one-hop")
+            return original(path)
+
+        output = io.StringIO()
+        with patch.dict(checker["main"].__globals__, read_text=guarded), contextlib.redirect_stdout(output):
+            code = checker["main"]([CHECKER, self.ssot, "--json", "--sections"])
+        self.assertEqual(code, 0, output.getvalue())
+        sections = json.loads(output.getvalue())["sections"]
+        self.assertIn("../first.md", sections)
+        self.assertNotIn("../second.md", sections)
+
+    def test_since_recent_bounds_logs_and_topological_order(self):
+        import contextlib
+        import io
+        import runpy
+        from unittest.mock import patch
+
+        self.repo_with("src/early.py", "src/a.py", "src/b.py")
+        self.git("rm", "src/early.py")
+        start = self.commit("early removal")
+        for path in ("src/a.py", "src/b.py"):
+            self.git("rm", path)
+            self.commit("remove " + path)
+        self.write("architecture.md", ARCHITECTURE + "\n`src/early.py` `src/a.py` `src/b.py`\n")
+        checker = runpy.run_path(CHECKER)
+        original = checker["git_output"]
+        calls = []
+
+        def bounded(top, *args):
+            if args[0] in {"log", "rev-list"}:
+                calls.append(args)
+                self.assertIn(start + "..HEAD", args)
+                self.assertNotIn("HEAD", args)
+            return original(top, *args)
+
+        output = io.StringIO()
+        with patch.dict(checker["main"].__globals__, git_output=bounded), contextlib.redirect_stdout(output):
+            code = checker["main"]([CHECKER, self.ssot, "--since", start])
+        self.assertEqual(code, 0, output.getvalue())
+        self.assertIn("`src/a.py` was removed", output.getvalue())
+        self.assertIn("`src/b.py` was removed", output.getvalue())
+        self.assertNotIn("`src/early.py` was removed", output.getvalue())
+        self.assertTrue(any(args[0] == "log" for args in calls))
+        self.assertTrue(any(args[0] == "rev-list" and "--topo-order" in args for args in calls))
+
+    def test_h2_bloat_map_and_optional_output(self):
+        self.valid()
+        title = "Long " + "t" * 45
+        body = "# Guide\n\n## Billing\n" + "b" * 9200 + "\n## Queues\n" + "q" * 6100 + "\n## " + title + "\n" + "a" * 4400 + "\n## Tiny\nend\n"
+        self.write("guide.md", body)
+        out = self.assert_clean()
+        self.assertIn("; largest: ## Billing 9.2k L3-4, ## Queues 6.1k L5-6, ## " + title[:40] + "... 4.5k L7-8", out)
+        self.assertNotIn("SECTION ", out)
+        code, sections = self.run_checker(self.ssot, "--sections")
+        self.assertEqual(code, 0, sections)
+        self.assertIn("SECTION guide.md: ## Billing 9211c L3-4", sections)
+        self.assertIn("SECTION guide.md: ## Tiny 11c L9-10", sections)
+        code, raw = self.run_checker(self.ssot, "--json", "--sections")
+        self.assertEqual(code, 0, raw)
+        result = json.loads(raw)
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["errors"], 0)
+        self.assertEqual(result["warnings"], 1)
+        self.assertGreater(result["infos"], 0)
+        self.assertTrue(result["compactions"])
+        self.assertEqual(result["unchecked"], [])
+        self.assertTrue(any("largest:" in f for f in result["findings"]))
+        self.assertEqual(result["sections"]["guide.md"][0],
+                         {"start_line": 3, "end_line": 4, "title": "Billing", "char_count": 9211})
+
+    def test_sections_ignore_fake_headings_and_report_active_after_cold(self):
+        self.valid()
+        self.write("guide.md", "# Guide\n## One\nsmall\n```\n## Fake\n```\n<!-- ## Hidden -->\n## History (cold)\nold\n## Two\n" + "x" * 17000 + "\n")
+        code, raw = self.run_checker(self.ssot, "--json")
+        self.assertEqual(code, 0, raw)
+        result = json.loads(raw)
+        sections = result["sections"]["guide.md"]
+        self.assertEqual([s["title"] for s in sections], ["One", "Two"])
+        self.assertEqual([(s["start_line"], s["end_line"]) for s in sections], [(2, 7), (10, 11)])
+        self.assertIn("largest: ## Two 17.0k L10-11, ## One", raw)
+
+    def test_json_exit_codes(self):
+        self.valid()
+        code, raw = self.run_checker(self.ssot, "--json")
+        self.assertEqual(code, 0, raw)
+        self.assertEqual(json.loads(raw)["status"], "PASS")
+        self.write("architecture.md", ARCHITECTURE + "\n[Broken](missing.md)\n")
+        code, raw = self.run_checker(self.ssot, "--json")
+        self.assertEqual(code, 1, raw)
+        self.assertEqual(json.loads(raw)["status"], "FAIL")
+        self.assertGreater(json.loads(raw)["errors"], 0)
+        code, raw = self.run_checker(self.ssot, "--since", "HEAD", "--json")
+        self.assertEqual(code, 3, raw)
+        self.assertEqual(json.loads(raw)["status"], "UNCHECKED")
+        self.assertTrue(json.loads(raw)["unchecked"])
+        self.assertEqual(self.run_checker(self.ssot, "--json", "--since")[0], 2)
+        code, raw = self.run_checker(os.path.join(self.repo, "absent"), "--json")
+        self.assertEqual(code, 2, raw)
+        self.assertEqual(json.loads(raw)["status"], "FAIL")
+
+    def test_since_head_skips_history_but_detects_uncommitted_removals(self):
+        import contextlib
+        import io
+        import runpy
+        from unittest.mock import patch
+
+        self.repo_with("src/early.py", "src/staged.py", "src/working.py")
+        self.git("rm", "src/early.py")
+        self.commit("older removal")
+        self.write("architecture.md", ARCHITECTURE + "\n`src/early.py` `src/staged.py` `src/working.py`\n")
+        checker = runpy.run_path(CHECKER)
+        original = checker["git_output"]
+        calls = []
+
+        def bounded_git(top, *args):
+            calls.append(args)
+            if args[0] in {"log", "rev-list"}:
+                self.fail("--since HEAD must not scan committed removals: " + repr(args))
+            return original(top, *args)
+
+        def check():
+            output = io.StringIO()
+            with patch.dict(checker["main"].__globals__, git_output=bounded_git), contextlib.redirect_stdout(output):
+                code = checker["main"]([CHECKER, self.ssot, "--since", "HEAD"])
+            self.assertEqual(code, 0, output.getvalue())
+            return output.getvalue()
+
+        out = check()
+        self.assertIn("1 mention(s) of missing paths were not removed after HEAD", out)
+        self.assertNotIn("was removed", out)
+        self.git("rm", "src/staged.py")
+        os.remove(os.path.join(self.repo, "src/working.py"))
+        out = check()
+        self.assertIn("`src/staged.py` was removed in uncommitted changes", out)
+        self.assertIn("`src/working.py` was removed in uncommitted changes", out)
+        self.assertTrue(any(c[0] == "diff" for c in calls))
 
 
 if __name__ == "__main__":

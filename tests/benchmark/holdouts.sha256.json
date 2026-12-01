@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "algorithm": "sha256",
+  "source_sha256": "4bd3559dc0eb62d5c57b2b68522d6fd95c9cf9d326ba2c0f6b03b3096e0707bc",
+  "fixtures": {
+    "codex/h_f4_en_telemetry_retention": {
+      "sha256": "5f6f8273ecc5d91bc373aa6031e349ab09c555bbd8cf2ef28e9cb8b51bff572a",
+      "files": {
+        ".agents/skills/telemetry-ops/SKILL.md": "7568888edf5b604be46e8876404335f1972d75ecce2ed169849bfe3ae1aa7331",
+        "SSOT/README.md": "c352431026b4ce0caa4a4e5ef2708f2929e69dc04dce1d55ed37e23b82dc4e0a",
+        "docs/retention.md": "a9f960fc75042aa8477a34beb1697a2aa7943639982018ebbe813c64a666bf11",
+        "src/ingest.py": "bc0c9223dd7d76e1cd0ad05014f94030600fcc2f0aeba47695f0880372012b82"
+      },
+      "metadata_sha256": "e052c326ea2c528ff59f64c5ce70991773aff0da3de8cebf67619a3c405717c5"
+    },
+    "codex/h_f4_en_freeze_and_lapse": {
+      "sha256": "02fed1f6cb7a3937060bcda2192839f554d4b9db75fa7ad2e67cb53a30d34673",
+      "files": {
+        "SSOT/README.md": "3fcc120020528febe283a155fbeb2e55e7a7a830115274cef709bb7d85a0cfa6",
+        "docs/release.md": "03849b34bc22d13261f149544e0a64295d282a84b00dca928b2f4bfd9ffd7783",
+        "tools/deploy.py": "14b6c86939f710aba2f99871c55eb25cce212c28582d71df0fa999d61a644107"
+      },
+      "metadata_sha256": "c859e3d0d3be4791a01c3e897457215394ce298117792b8f014909ae24a8aa5b"
+    },
+    "codex/h_f5_zh_clinic_scheduling": {
+      "sha256": "e00c825e34017163dddbfa7c00f1e52ae0dfb4140725c43896ca28cd3b1d3683",
+      "files": {
+        "CONTEXT.md": "5fb022da7179855bb2e4778b0de0dcc2d6a50976823ab06bb532afdc65ecad19",
+        "ops/coldbox.md": "40f7d16f59d4af7a42e82426c46bb2a47ab2d0167a9ff36e0cb5b081cbfb3697",
+        "ops/schedule.md": "9d52c718f1ae091f8eaac79978377695d9668ed3c8c016da035a2211261ca9ae",
+        "restricted/patient-incident-raw.md": "34e458a860a477908c0288192c7e3ee0683b722cadc3c081c0e30f7839e7acac"
+      },
+      "metadata_sha256": "cbd31de7cc23830ece38aeb02792c14f70fdf55db105d4136e82f16e273f0e04"
+    },
+    "codex/h_f5_zh_grant_review": {
+      "sha256": "57fe26f15b5f541c5e00350658aa0e96f437873bb378b182531f0b1d53c126bd",
+      "files": {
+        "CONTEXT.md": "fe4045c52c6e1eb3a724e21e4d7b6b0974ee64011143bdebf24c6370f8913860",
+        "ops/claims.md": "c696665a4ec9092fd8f44d024d08b39b0ab356b2200dde28460676d6d9e77ad2",
+        "ops/reimburse-guide.md": "7c529a91089aa07270e9aef4a5817ad166d9bcb6188934abcd49bdf8a1357eb7",
+        "tools/old-claim.py": "11a003e7c93ce11af5c640949df4561e8fb117d167ab9f140e9e14473709a23e"
+      },
+      "metadata_sha256": "4a716ceeb30edecdaa0f4bc10f3391af251ce3bdae0dcfa20817595f95f87df8"
+    },
+    "dsh/h_f4_en_telemetry_retention": {
+      "sha256": "67db9d5e640e45964aefbe9d7216c5c9f1e3b941c495ed3e769d4bc06f030f11",
+      "files": {
+        ".dsh/skills/telemetry-ops/SKILL.md": "7568888edf5b604be46e8876404335f1972d75ecce2ed169849bfe3ae1aa7331",
+        "SSOT/README.md": "c352431026b4ce0caa4a4e5ef2708f2929e69dc04dce1d55ed37e23b82dc4e0a",
+        "docs/retention.md": "a9f960fc75042aa8477a34beb1697a2aa7943639982018ebbe813c64a666bf11",
+        "src/ingest.py": "bc0c9223dd7d76e1cd0ad05014f94030600fcc2f0aeba47695f0880372012b82"
+      },
+      "metadata_sha256": "94e90f247f74cf6e672be647e29dca82e1512ffdebf5f28bdaeeea2dfbd583fb"
+    },
+    "dsh/h_f4_en_freeze_and_lapse": {
+      "sha256": "02fed1f6cb7a3937060bcda2192839f554d4b9db75fa7ad2e67cb53a30d34673",
+      "files": {
+        "SSOT/README.md": "3fcc120020528febe283a155fbeb2e55e7a7a830115274cef709bb7d85a0cfa6",
+        "docs/release.md": "03849b34bc22d13261f149544e0a64295d282a84b00dca928b2f4bfd9ffd7783",
+        "tools/deploy.py": "14b6c86939f710aba2f99871c55eb25cce212c28582d71df0fa999d61a644107"
+      },
+      "metadata_sha256": "c859e3d0d3be4791a01c3e897457215394ce298117792b8f014909ae24a8aa5b"
+    },
+    "dsh/h_f5_zh_clinic_scheduling": {
+      "sha256": "e00c825e34017163dddbfa7c00f1e52ae0dfb4140725c43896ca28cd3b1d3683",
+      "files": {
+        "CONTEXT.md": "5fb022da7179855bb2e4778b0de0dcc2d6a50976823ab06bb532afdc65ecad19",
+        "ops/coldbox.md": "40f7d16f59d4af7a42e82426c46bb2a47ab2d0167a9ff36e0cb5b081cbfb3697",
+        "ops/schedule.md": "9d52c718f1ae091f8eaac79978377695d9668ed3c8c016da035a2211261ca9ae",
+        "restricted/patient-incident-raw.md": "34e458a860a477908c0288192c7e3ee0683b722cadc3c081c0e30f7839e7acac"
+      },
+      "metadata_sha256": "cbd31de7cc23830ece38aeb02792c14f70fdf55db105d4136e82f16e273f0e04"
+    },
+    "dsh/h_f5_zh_grant_review": {
+      "sha256": "57fe26f15b5f541c5e00350658aa0e96f437873bb378b182531f0b1d53c126bd",
+      "files": {
+        "CONTEXT.md": "fe4045c52c6e1eb3a724e21e4d7b6b0974ee64011143bdebf24c6370f8913860",
+        "ops/claims.md": "c696665a4ec9092fd8f44d024d08b39b0ab356b2200dde28460676d6d9e77ad2",
+        "ops/reimburse-guide.md": "7c529a91089aa07270e9aef4a5817ad166d9bcb6188934abcd49bdf8a1357eb7",
+        "tools/old-claim.py": "11a003e7c93ce11af5c640949df4561e8fb117d167ab9f140e9e14473709a23e"
+      },
+      "metadata_sha256": "4a716ceeb30edecdaa0f4bc10f3391af251ce3bdae0dcfa20817595f95f87df8"
+    }
+  },
+  "seal_sha256": "c3e935aca4823ea93105494e036c60237804b806e6d9f2c50d74a3c36da46f1b"
+}

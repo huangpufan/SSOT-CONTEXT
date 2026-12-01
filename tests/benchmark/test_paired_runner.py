@@ -260,5 +260,181 @@ class PairedRunnerTests(unittest.TestCase):
                 run_mock.assert_not_called()
 
 
+
+
+
+class WaveZeroTransportTests(unittest.TestCase):
+    def test_stdout_error_classification_and_retry_after_for_both_transports(self):
+        import engine
+        from run import transport
+        for classifier in (transport.transport_error_fields, dsh_transport.transport_error_fields):
+            for message, status, kind in [('429 too many requests', 429, 'rate_limit'),
+                    ('rate_limit', 429, 'rate_limit'), ('rate limit', 429, 'rate_limit'),
+                    ('500 internal server error', 500, 'transient_5xx'), ('502 bad gateway', 502, 'transient_5xx'),
+                    ('503 service unavailable', 503, 'transient_5xx'), ('529 overloaded', 529, 'transient_5xx'),
+                    ('unexpected EOF', None, 'transient_eof'), ('connection reset', None, 'transient_eof'),
+                    ('broken pipe', None, 'transient_eof'), ('remote disconnected', None, 'transient_eof'),
+                    ('TLS handshake EOF', None, 'transient_eof'), ('stream closed before completion', None, 'transient_eof')]:
+                for event in ({'type': 'error', 'message': message + '\nRetry-After: 3'},
+                              {'type': 'turn.failed', 'error': {'message': message + '\nRetry-After: 3'}},
+                              {'type': 'item.completed', 'item': {'type': 'error', 'message': message + '\nRetry-After: 3'}}):
+                    with self.subTest(classifier=classifier.__module__, event=event):
+                        fields = classifier('', [event], failed=False, timed_out=False)
+                        self.assertEqual((fields['http_status'], fields['error_kind']), (status, kind))
+                        self.assertEqual(fields['retry_after'], '3')
+                        self.assertTrue(engine.transport_failure(fields)['transient_error'])
+                        timeout = classifier(message, [event], failed=True, timed_out=True)
+                        self.assertFalse(timeout['transient_error'])
+                        self.assertFalse(timeout['rate_limited'])
+            self.assertFalse(classifier('503', [], failed=False, timed_out=False)['transient_error'])
+            self.assertFalse(classifier('', [{'type': 'item.completed', 'item': {'type': 'agent_message', 'text': '503'}}], failed=False, timed_out=False)['transient_error'])
+
+    def test_dsh_summary_identity_and_stdout_errors_without_native_observer(self):
+        from types import SimpleNamespace
+        import engine
+        with tempfile.TemporaryDirectory() as td, patch.dict(dsh_transport.os.environ, {'CI': ''}), \
+                patch.object(dsh_transport, 'find_node_bin', return_value=Path('/usr/bin/node')), \
+                patch.object(dsh_transport, 'find_dsh_entry', return_value=(Path('/fake/dsh'), Path('/fake/pkg'))), \
+                patch.object(dsh_transport, 'build_trial_patch', return_value=[]), \
+                patch.object(dsh_transport, 'isolated_bwrap_command', return_value=[]), \
+                patch.object(dsh_transport.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='{"type":"error","message":"503 service unavailable"}\n', stderr='')):
+            root = Path(td)
+            summary = dsh_transport.execute_turn(root / 'run', root, 'fake', 1, 10,
+                dsh_home=root / 'home', agents_home=root / 'agents')
+            self.assertEqual(summary['native_identity_state'], 'observer_failure')
+            self.assertFalse(engine.is_identity_drift(summary))
+            self.assertTrue(summary['transient_error'])
+            self.assertEqual(summary['http_status'], 503)
+
+    def test_codex_execute_turn_reads_stdout_errors_and_excludes_timeout(self):
+        import io
+        from types import SimpleNamespace
+        from run import transport
+        import engine
+        for code, timed_out in [(0, False), (1, False), (124, True)]:
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                repo = root / 'repo'
+                repo.mkdir()
+                directory = root / 'run'
+                directory.mkdir()
+                process = SimpleNamespace(stdin=io.BytesIO(),
+                    stdout=io.BytesIO(b'{"type":"turn.failed","error":{"message":"502 bad gateway\\nRetry-After: 4"}}\n'),
+                    wait=lambda: code)
+                with patch.object(transport.subprocess, 'Popen', return_value=process), \
+                        patch.object(transport, 'record_native'):
+                    summary = transport.execute_turn(root, directory, repo, 'fake', 1, 30,
+                        sandbox_command=['fake'], model=transport.MODEL)
+                self.assertEqual(summary['http_status'], 502)
+                self.assertEqual(summary['timed_out'], timed_out)
+                self.assertEqual(summary['transient_error'], not timed_out)
+                self.assertFalse(engine.is_identity_drift(summary))
+                self.assertEqual(summary['retry_after'], '4')
+
+    def test_dsh_root_and_subagent_identity_classification(self):
+        from types import SimpleNamespace
+        import engine
+        model = dsh_transport.DEFAULT_MODEL
+        usage = dict(input_tokens=1, cached_input_tokens=0, cache_write_tokens=0,
+                     uncached_input_tokens=1, output_tokens=1)
+        valid = dict(native_models=[model], native_response_models=['provider/' + model],
+                     native_reasoning=['medium'], native_turn_usage=usage, native_completed=True)
+        scenarios = [(valid, valid, None), ({**valid, 'native_models': []}, valid, 'observer_failure'),
+            ({**valid, 'native_reasoning': []}, valid, 'observer_failure'),
+            ({**valid, 'native_models': ['wrong']}, valid, 'model_mismatch'),
+            (valid, {**valid, 'native_response_models': ['wrong']}, 'model_mismatch'),
+            (valid, {**valid, 'native_reasoning': ['low']}, 'reasoning_mismatch')]
+        for root_parsed, child_parsed, expected in scenarios:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                for session in ('a', 'b'):
+                    path = root / 'home/sessions' / session / 'session.v4.jsonl.zstd'
+                    path.parent.mkdir(parents=True)
+                    path.touch()
+                with patch.dict(dsh_transport.os.environ, {'CI': ''}), \
+                        patch.object(dsh_transport, 'find_node_bin', return_value=Path('/usr/bin/node')), \
+                        patch.object(dsh_transport, 'find_dsh_entry', return_value=(Path('/fake/dsh'), Path('/fake/pkg'))), \
+                        patch.object(dsh_transport, 'build_trial_patch', return_value=[]), \
+                        patch.object(dsh_transport, 'isolated_bwrap_command', return_value=[]), \
+                        patch.object(dsh_transport.subprocess, 'run', return_value=SimpleNamespace(returncode=0,
+                            stdout='{"type":"session","sessionId":"a"}\n', stderr='')), \
+                        patch.object(dsh_transport.subprocess, 'check_output', return_value=''), \
+                        patch.object(dsh_transport, 'load_zstd_jsonl', return_value=([], [])), \
+                        patch.object(dsh_transport, 'parse_dsh_session_events', side_effect=[root_parsed, child_parsed]):
+                    summary = dsh_transport.execute_turn(root / 'run', root, 'fake', 1, 10,
+                        dsh_home=root / 'home', agents_home=root / 'agents')
+                self.assertEqual(summary['native_identity_state'], expected)
+                self.assertEqual(engine.is_identity_drift(summary), expected in ('model_mismatch', 'reasoning_mismatch'))
+
+
+class WaveZeroPairedTests(unittest.TestCase):
+    def test_plain_preserves_header_and_git_without_installed_skills(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            meta = paired_runner.build_m1_fixture(repo)
+            meta['extra_agents_header'] = '# Local rules\n\nKeep existing rules.\n'
+            paired_runner.wire_plain(repo, meta, repo)
+            text = (repo / 'AGENTS.md').read_text()
+            self.assertTrue(text.startswith(meta['extra_agents_header']))
+            self.assertIn(meta['entry'], text)
+            self.assertNotIn('SSOT-CONTEXT:BEGIN', text)
+            self.assertTrue((repo / '.git').is_dir())
+            self.assertFalse((repo / '.agents/skills').exists())
+
+    def test_report_selects_verified_retry_preserves_history_and_all_pairs(self):
+        import engine
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            units = engine.make_units(['case'], ['plain', 'baseline', 'candidate'])
+            costs = dict(input_tokens=10, cached_input_tokens=2, uncached_input_tokens=8, output_tokens=1)
+            def fake(unit, arm, directory):
+                if directory.name == 'attempt-1':
+                    return {'state': 'incomplete', 'rate_limited': True}
+                return dict(state='passed', writer_completed=True, writer_observation_complete=True,
+                            writer_identity_ok=True, writer_costs=costs)
+            engine.run_units(root, units, fake, plan_digest='x', max_attempts=2, sleep=lambda _: None)
+            (root / 'plan.sha256').write_text('x')
+            plan = dict(units=units, arms=['plain', 'baseline', 'candidate'], mode='paired',
+                        host='codex', provider='codex', model='fake', reasoning='medium',
+                        scorer_calibration={'passed': True}, fixture_calibration_passed=True)
+            corrupt = root / 'runs/case/repeat-1/plain/attempt-3'
+            corrupt.mkdir()
+            (corrupt / 'result.json').write_text('{')
+            with patch.object(paired_runner, 'validate_plan', return_value=plan):
+                report = paired_runner.build_report(root)
+            self.assertEqual({c['pair_arms'] for c in report['comparisons']},
+                             {'baseline_vs_candidate', 'plain_vs_baseline', 'plain_vs_candidate'})
+            self.assertTrue(all(c['eligible'] and 'economics' in c for c in report['comparisons']))
+            plain = next(a for a in report['attempts'] if a['arm'] == 'plain')
+            self.assertEqual(plain['attempt_count'], 3)
+            self.assertEqual(plain['prior_failed_attempts'], 1)
+            self.assertEqual(plain['state'], 'passed')
+
+    def test_writer_timeout_observer_and_identity_breaker_in_real_scheduler(self):
+        from argparse import Namespace
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / 'prepared'
+            paired_runner.main(['--prepare', '--host', 'codex', '--baseline', str(REPO_ROOT),
+                '--cases', 'm3_typo_control', '--arms', 'plain', '--output', str(root)])
+            self.assertTrue(json.loads((root / 'precheck/m3_typo_control/plain/calibration.json').read_text())['passed'])
+            args = Namespace(output=root, cases=None, workers=1, resume=True, max_attempts=2,
+                             backoff_base=0, backoff_max=0, rate_limit_threshold=None, rate_limit_window=60,
+                             budget_tokens=None, allow_same_case_concurrency=False)
+            for identity, timeout in [('observer_failure', True), ('observer_failure', False),
+                                       ('model_mismatch', False), ('reasoning_mismatch', False)]:
+                summary = dict(completed=False, identity_ok=False, native_identity_state=identity,
+                               timed_out=timeout, observation_complete=False)
+                with patch.dict(paired_runner.os.environ, {'CI': ''}), \
+                        patch.object(paired_runner, '_run_one_turn', return_value=summary) as native:
+                    result = paired_runner.execute_all(args)
+                self.assertEqual(native.call_count, 1)
+                self.assertEqual(result['records'][-1]['identity_drift'], identity != 'observer_failure')
+                self.assertEqual(result['breaker_reason'], 'identity_drift' if identity != 'observer_failure' else None)
+                self.assertEqual(result['records'][-1]['timed_out'], timeout)
+            # Hash validation is against the snapshot, not the current source path.
+            with patch.object(paired_runner.engine, '__file__', '/unavailable/engine.py'):
+                paired_runner.validate_plan(root)
+
+
 if __name__ == "__main__":
     unittest.main()

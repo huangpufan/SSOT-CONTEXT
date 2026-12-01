@@ -50,7 +50,7 @@ class SessionAuditPrivacyRegression(unittest.TestCase):
                                *map(str, paths)], capture_output=True, text=True, timeout=20)
         for value in CANARIES + [str(self.root)]:
             self.assertNotIn(value, proc.stdout + proc.stderr)
-        return proc, json.loads(proc.stdout)
+        return proc, json.loads(proc.stdout) if fmt == 'json' else proc.stdout
 
     def test_session_audit_resume_privacy_and_observations(self):
         path = self.write('one', [meta(), ctx(), call('a', 'cat skills/ssot-preflight/SKILL.md'),
@@ -59,7 +59,7 @@ class SessionAuditPrivacyRegression(unittest.TestCase):
             output('c', 'drift detected', 1), {'type': 'event_msg', 'payload': {'text': ' '.join(CANARIES)}}])
         resume = self.write('two', [meta(), ctx(), call('a', 'cat skills/ssot-preflight/SKILL.md'),
                                     output('a', 'output_canary_7 SECRET_canary_7')])
-        for fmt in ('json', 'text'):
+        for fmt in ('json',):
             proc, data = self.run_audit(path, path, resume, fmt=fmt)
             self.assertEqual(proc.returncode, 0)
             self.assertEqual((data['files_supplied'], data['files_unique'], data['deduplicated_resumed_turns']), (3, 2, 1))
@@ -73,6 +73,41 @@ class SessionAuditPrivacyRegression(unittest.TestCase):
             self.assertFalse(obs['checker_runs']['tampering_inferred'])
             for k in ('counterfactual', 'billed_usd', 'human_review_minutes'):
                 self.assertEqual(data[k], 'unknown')
+
+    def test_session_audit_text_is_readable_and_fixed_vocabulary(self):
+        path = self.write('text', [meta(), ctx(), call('a', 'cat skills/ssot-preflight/SKILL.md'),
+            output('a', ' '.join(CANARIES)), call('b', 'cat SSOT/README.md'),
+            output('b', 'truncated'), call('c', 'python3 ssot-check.py'), output('c', 'drift', 1)])
+        proc, rendered = self.run_audit(path, path, fmt='text')
+        self.assertEqual(proc.returncode, 0)
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads(rendered)
+        for fragment in ('host: codex', 'files_supplied: 2', 'files_unique: 1',
+                         'files_unreadable_or_malformed: 0', 'eligible_sessions: 1',
+                         'observable_sessions: 1', 'sessions_by_role:', 'consumer: 1',
+                         'deduplicated_resumed_turns: 0', 'activation:', 'entry_truncation:',
+                         'managed_block_drift:', 'checker_runs:', 'observed: 1',
+                         'nonzero_exit_observed: 1', 'unknown_by_reason:',
+                         'counterfactual: unknown', 'billed_usd: unknown', 'human_review_minutes: unknown'):
+            self.assertIn(fragment, rendered)
+        self.assertNotIn('dsh_unclassified_observations:', rendered)
+        self.assertNotIn('activation_unobservable: 0', rendered)
+
+    def test_session_audit_dsh_direct_read_and_call_id_aliases(self):
+        for tool in ('read', 'file_read'):
+            for key in ('toolCallId', 'tool_call_id'):
+                with self.subTest(tool=tool, key=key):
+                    path = self.write('direct-read', [{'type': 'session', 'id': CANARIES[-1]},
+                        {'type': 'tool/call', 'data': {key: 'r', 'name': tool,
+                            'arguments': {'file_path': 'skills/ssot-preflight/SKILL.md'}}},
+                        {'type': 'tool/result', 'data': {key: 'r', 'message': {'content': ' '.join(CANARIES), 'isError': False}}}])
+                    _, data = self.run_audit(path, host='dsh')
+                    self.assertEqual(data['dsh_unclassified_observations']['activation_observed'], 1)
+                    self.assertEqual(data['unknown_by_reason']['dsh_pairing_unavailable'], 0)
+                    _, rendered = self.run_audit(path, host='dsh', fmt='text')
+                    self.assertIn('dsh_unclassified_observations:', rendered)
+                    self.assertIn('activation_observed: 1', rendered)
+                    self.assertIn('dsh_role_unavailable: 1', rendered)
 
     def test_session_audit_roles_unknowns_and_echo(self):
         paths = [self.write('consumer', [meta('consumer'), ctx(), call('a', 'echo skills/ssot-preflight/SKILL.md'), output('a', 'hello')]),
@@ -100,7 +135,10 @@ class SessionAuditPrivacyRegression(unittest.TestCase):
                                (self.root, 'codex'), (link, 'codex'), (archive, 'dsh')):
                 proc, data = self.run_audit(path, host=host, fmt=fmt)
                 self.assertEqual(proc.returncode, 3)
-                self.assertEqual(data['files_unreadable_or_malformed'], 1)
+                if fmt == 'json':
+                    self.assertEqual(data['files_unreadable_or_malformed'], 1)
+                else:
+                    self.assertIn('files_unreadable_or_malformed: 1', data)
 
     def test_session_audit_dsh_capabilities_and_no_writes(self):
         events = [{'type': 'session', 'id': CANARIES[-1]},

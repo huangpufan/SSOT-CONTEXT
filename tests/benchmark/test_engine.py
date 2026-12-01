@@ -10,6 +10,9 @@ class EngineEvidenceTests(unittest.TestCase):
         def event(command, code=0):
             return {'type': 'item.completed', 'item': {'type': 'command_execution', 'command': command, 'exit_code': code, 'aggregated_output': 'content'}}
         self.assertTrue(engine.skill_read_events([event('cat /x/ssot-preflight/SKILL.md')], 'ssot-preflight'))
+        self.assertTrue(engine.skill_read_events([event("/bin/bash -lc 'cat .agents/skills/ssot-preflight/SKILL.md'")], 'ssot-preflight'))
+        self.assertTrue(engine.skill_read_events([event("/bin/bash -lc 'cat README.md && cat .agents/skills/ssot-closeout/SKILL.md'")], 'ssot-closeout'))
+        self.assertFalse(engine.skill_read_events([event("/bin/bash -lc 'echo ssot-preflight/SKILL.md'")], 'ssot-preflight'))
         self.assertFalse(engine.skill_read_events([event('echo ssot-preflight/SKILL.md')], 'ssot-preflight'))
         self.assertFalse(engine.skill_read_events([event('cat ssot-preflight/SKILL.md', 1)], 'ssot-preflight'))
         self.assertFalse(engine.skill_read_events([{'type': 'user/message', 'data': {'content': 'ssot-preflight/SKILL.md'}}], 'ssot-preflight'))
@@ -83,3 +86,147 @@ class EngineSchedulingTests(unittest.TestCase):
             result = engine.run_units(td, engine.make_units(['a', 'b'], ['baseline']), drift, plan_digest='x', workers=1)
             self.assertEqual(result['breaker_reason'], 'identity_drift')
             self.assertEqual(len(result['unlaunched_units']), 1)
+
+
+class EngineRecoveryTests(unittest.TestCase):
+    @staticmethod
+    def passed():
+        return {'state': 'passed', 'writer_completed': True, 'writer_observation_complete': True,
+                'writer_identity_ok': True, 'writer_costs': {'input_tokens': 2, 'output_tokens': 1}}
+
+    def test_identity_drift_requires_positive_native_mismatch(self):
+        for state in (None, 'observer_failure', 'model_mismatch', 'reasoning_mismatch'):
+            summary = {'native_identity_state': state, 'identity_ok': False, 'timed_out': True}
+            self.assertEqual(engine.is_identity_drift(summary), state in ('model_mismatch', 'reasoning_mismatch'))
+        self.assertFalse(engine.is_identity_drift(None))
+
+    def test_transport_failures_and_timeout_precedence(self):
+        for status in (429, 500, 502, 503, 529):
+            self.assertTrue(engine.transport_failure({'http_status': status})['transient_error'])
+            failure = engine.transport_failure({'http_status': status, 'transient_error': True, 'timed_out': True})
+            self.assertFalse(failure['transient_error'])
+            self.assertFalse(failure['rate_limited'])
+        for kind in ('transient_5xx', 'transient_eof', 'server_error', 'eof'):
+            self.assertTrue(engine.transport_failure({'error_kind': kind})['transient_error'])
+
+    def test_only_transient_attempts_retry_and_timeout_never_retries(self):
+        import tempfile
+        cases = [(dict(state='incomplete', transient_error=True), 2),
+                 (dict(state='observer_failure'), 1),
+                 (dict(state='timed_out', transient_error=True), 1),
+                 (dict(state='incomplete', timed_out=True, rate_limited=True), 1)]
+        cases += [(dict(state=s, transient_error=True), 1) for s in ('passed', 'failed_quality', 'delivery_failure')]
+        for result, count in cases:
+            with self.subTest(result=result), tempfile.TemporaryDirectory() as td:
+                calls = []
+                def fake(*args):
+                    calls.append(args)
+                    return dict(result) if len(calls) == 1 else self.passed()
+                out = engine.run_units(td, engine.make_units(['a'], ['plain']), fake, plan_digest='x',
+                                       max_attempts=2, sleep=lambda _: None)
+                self.assertEqual(len(calls), count)
+                self.assertIsNone(out['breaker_reason'])
+
+    def test_backfill_prefers_distinct_cases_and_can_fill_all_slots(self):
+        import tempfile
+        import threading
+        # 1. With workers=2 and 2 distinct cases (2 repeats each), distinct cases fill both slots first.
+        first_two, guard2 = [], threading.Lock()
+        barrier2 = threading.Barrier(2, timeout=3)
+        units = engine.make_units(['a', 'b'], ['plain'], 2)
+        def fake2(unit, arm, path):
+            with guard2:
+                first_two.append(unit['case'])
+                n = len(first_two)
+            if n <= 2:
+                barrier2.wait()
+            return self.passed()
+        with tempfile.TemporaryDirectory() as td:
+            engine.run_units(td, units, fake2, plan_digest='x', workers=2, allow_same_case_concurrency=True)
+            self.assertEqual(set(first_two[:2]), {'a', 'b'})
+        # 2. With workers=3, the third slot backfills a repeat so all 3 slots run concurrently.
+        starts, guard = [], threading.Lock()
+        barrier = threading.Barrier(3, timeout=3)
+        def fake(unit, arm, path):
+            with guard:
+                starts.append(unit['case'])
+                number = len(starts)
+            if number <= 3:
+                barrier.wait()
+            return self.passed()
+        with tempfile.TemporaryDirectory() as td:
+            out = engine.run_units(td, units, fake, plan_digest='x', workers=3, allow_same_case_concurrency=True)
+            self.assertEqual(set(starts[:3]), {'a', 'b'})
+            self.assertEqual(len(starts), 4)
+            self.assertTrue(all(r['state'] == 'passed' for r in out['records']))
+            self.assertEqual(max(len(r['overlap_at_start']) for r in out['records']), 2)
+
+    def test_aimd_recovers_after_six_clean_completions(self):
+        import tempfile
+        # Serial arms keep this trajectory deterministic while requesting four slots.
+        calls = []
+        def fake(*args):
+            calls.append(1)
+            return {'state': 'incomplete', 'transient_error': True} if len(calls) == 1 else self.passed()
+        with tempfile.TemporaryDirectory() as td:
+            out = engine.run_units(td, engine.make_units(['a'], ['plain'], 7), fake,
+                                   plan_digest='x', workers=4)
+            self.assertEqual(out['active_concurrency_limit'], 3)
+
+    def test_resume_retains_records_tokens_and_run_history(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            units = engine.make_units(['a'], ['plain'])
+            first = engine.run_units(td, units, lambda *a: self.passed(), plan_digest='x')
+            second = engine.run_units(td, units, lambda *a: self.fail('sealed attempt repeated'), plan_digest='x', resume=True)
+            self.assertEqual(second['records'], first['records'])
+            self.assertEqual(second['tokens'], 3)
+            self.assertEqual(len(second['runs']), 2)
+            third = engine.run_units(td, engine.make_units(['b'], ['plain']), lambda *a: self.passed(), plan_digest='x', resume=True)
+            self.assertEqual(len(third['records']), 2)
+            self.assertEqual(third['tokens'], 6)
+            self.assertEqual(len(third['runs']), 3)
+
+    def test_latest_verified_keeps_corrupt_and_failed_history(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            calls = []
+            def fake(*a):
+                calls.append(1)
+                return {'state': 'incomplete', 'rate_limited': True} if len(calls) == 1 else self.passed()
+            engine.run_units(td, engine.make_units(['a'], ['plain']), fake, plan_digest='x', max_attempts=2, sleep=lambda _: None)
+            parent = Path(td) / 'runs/a/repeat-1/plain'
+            corrupt = parent / 'attempt-3'
+            corrupt.mkdir()
+            (corrupt / 'result.json').write_text('{')
+            path, result, history = engine.latest_verified_attempt(parent, 'x')
+            self.assertEqual(path.name, 'attempt-2')
+            self.assertEqual(result['state'], 'passed')
+            self.assertEqual([h['state'] for h in history], ['incomplete', 'passed', 'observer_failure'])
+            (parent / 'attempt-2/result.seal.json').unlink()
+            self.assertEqual(engine.latest_verified_attempt(parent, 'x')[0], corrupt)
+
+    def test_frozen_harness_is_independent_and_detects_tampering(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            hashes = engine.freeze_harness(td)
+            with patch.object(engine, '__file__', '/nonexistent/engine.py'):
+                self.assertEqual(engine.harness_hashes(td), hashes)
+            target = Path(td) / 'harness/benchmark/engine.py'
+            target.write_text('changed')
+            self.assertNotEqual(engine.harness_hashes(td), hashes)
+            self.assertTrue((Path(td) / 'harness/run-performance-trials.py').is_file())
+
+    def test_cold_reads_count_successful_distinct_paths_only(self):
+        def event(command, code=0):
+            return {'type': 'item.completed', 'item': {'type': 'command_execution', 'command': command,
+                    'exit_code': code, 'aggregated_output': 'content'}}
+        events = [event('cat SSOT/decisions/one.md SSOT/export-history.md'),
+                  event('cat SSOT/decisions/one.md'), event('cat references/migration.md'),
+                  event('cat references/bootstrap.md', 1), event('echo references/mining.md'),
+                  {'type': 'user/message', 'data': {'content': 'cat references/area-mining.md'}}]
+        self.assertEqual(engine.count_cold_reads(events), 3)
+        events += [{'type': 'tool/call', 'data': {'id': 'r', 'name': 'read', 'arguments': {'path': 'references/context-spaces.md'}}},
+                   {'type': 'tool/result', 'data': {'call_id': 'r', 'message': {'content': 'text'}}}]
+        self.assertEqual(engine.count_cold_reads(events), 4)

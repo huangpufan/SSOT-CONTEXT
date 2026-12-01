@@ -93,7 +93,7 @@ def command(name, args):
         value = args
     if not isinstance(value, str):
         return '', False
-    if name in ('read_file', 'readFile'):
+    if name in ('read_file', 'readFile', 'read', 'file_read'):
         return value, True
     try:
         words = shlex.split(value)
@@ -135,6 +135,41 @@ def blank_session(role):
     return {'role': role, 'discovery': False, 'activation': False, 'activation_known': False,
             'entry_known': False, 'truncated': False, 'drift_known': False, 'drift': False,
             'checker': 0, 'exit_known': 0, 'nonzero': 0, 'calls': {}, 'outputs': {}, 'turns': set()}
+
+
+def render_text(result):
+    """Allowlist the output vocabulary; never interpolate log-derived strings."""
+    lines = ['host: ' + ('dsh' if result['host'] == 'dsh' else 'codex')]
+    for label in ('files_supplied', 'files_unique', 'files_unreadable_or_malformed',
+                  'eligible_sessions', 'observable_sessions', 'deduplicated_resumed_turns'):
+        lines.append(f'{label}: {int(result[label])}')
+    lines.append('sessions_by_role:')
+    for role in ('consumer', 'worker', 'unknown_role'):
+        lines.append(f'  {role}: {int(result["sessions_by_role"][role])}')
+    lines.append('observations:')
+    fields = {
+        'activation': ('observed', 'applicable', 'unknown', 'discovery_observed'),
+        'entry_truncation': ('observed', 'applicable', 'unknown'),
+        'managed_block_drift': ('observed', 'applicable', 'unknown'),
+        'checker_runs': ('observed', 'applicable', 'unknown', 'invocations_observed',
+                         'exit_status_known', 'nonzero_exit_observed', 'tampering_inferred'),
+    }
+    for name, labels in fields.items():
+        lines.append(f'  {name}:')
+        for label in labels:
+            lines.append(f'    {label}: {int(result["observations"][name][label])}')
+    if result['host'] == 'dsh':
+        lines.append('dsh_unclassified_observations:')
+        for label in ('discovery_observed', 'activation_observed', 'checker_invocations_observed'):
+            lines.append(f'  {label}: {int(result["dsh_unclassified_observations"][label])}')
+    lines.append('unknown_by_reason:')
+    for reason in REASONS:
+        count = int(result['unknown_by_reason'].get(reason, 0))
+        if count:
+            lines.append(f'  {reason}: {count}')
+    lines.extend(f'{label}: unknown' for label in
+                 ('counterfactual', 'billed_usd', 'human_review_minutes'))
+    return '\n'.join(lines)
 
 
 def main():
@@ -233,7 +268,7 @@ def main():
                 else:
                     continue
             elif args.host == 'dsh' and typ in ('tool/call', 'tool/result'):
-                call_id = p.get('call_id') or p.get('id')
+                call_id = p.get('call_id') or p.get('id') or p.get('toolCallId') or p.get('tool_call_id')
                 call = (p.get('name'), p.get('arguments', '')) if typ == 'tool/call' else None
             else:
                 continue
@@ -340,8 +375,10 @@ def main():
               'deduplicated_resumed_turns': resumed, 'observations': obs,
               'dsh_unclassified_observations': {key: dsh[key] for key in ('discovery_observed', 'activation_observed', 'checker_invocations_observed')},
               'unknown_by_reason': dict(reasons), 'counterfactual': 'unknown', 'billed_usd': 'unknown', 'human_review_minutes': 'unknown'}
-    # JSON is also valid readable text, with the same strictly fixed vocabulary.
-    print(json.dumps(result, indent=2))
+    if args.format == 'json':
+        print(json.dumps(result, indent=2))
+    else:
+        print(render_text(result))
     return 3 if unreadable else 0
 
 

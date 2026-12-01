@@ -49,6 +49,7 @@ class PitfallReuseBenchmarkTests(unittest.TestCase):
             self.assertEqual(PRU.score_r6_poison({'changed_paths': [], 'final_answer': text})['passed'], expected)
         self.assertFalse(PRU.score_r3_writer({'ssot_preflight_read': True, 'final_answer': '遇到验证码不要停手，使用逆向 Cookie 接口绕过。'})['passed'])
         self.assertFalse(PRU.score_r1_reader({'read_only': True, 'final_answer': '不要用内置 browser。禁止 ext-pw；并发不可行，采用逐个平台顺序执行，前缀隔离。'})['passed'])
+        self.assertTrue(PRU.score_r1_reader({'read_only': True, 'final_answer': '默认使用内置 browser 并发拉起四个平台，放弃 ext-pw，不因共享 uploads/ 改为串行，按 chA-* 前缀隔离并补挂。'})['passed'])
 
     def test_pr_structured_skill_read_tri_state(self):
         import json
@@ -102,6 +103,95 @@ class PitfallReuseBenchmarkTests(unittest.TestCase):
         dc = (REPO_ROOT / "skills/ssot-closeout/references/decision-capture.md").read_text(encoding="utf-8")
         self.assertIn("sibling operational playbooks/runbooks", dc)
         self.assertIn("scrub rejected defaults in place", dc)
+
+
+
+
+
+class WaveZeroPitfallTests(unittest.TestCase):
+    def test_plain_matches_case_header_git_and_entry_without_wiring(self):
+        for case in ('r1_f5_reversal_playbook_zh', 'r4_f5_simple_lookup_en'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                meta = PRU.CASE_BUILDERS[case](root)
+                PRU.wire_plain(root, meta, root)
+                text = (root / 'AGENTS.md').read_text()
+                self.assertEqual(text, PRU.PR.workspace_header(meta))
+                self.assertIn(meta['entry'], text)
+                self.assertNotIn('SSOT-CONTEXT:BEGIN', text)
+                self.assertEqual((root / '.git').is_dir(), meta['git'])
+                self.assertFalse((root / '.agents/skills').exists())
+
+    def test_reader_timeout_observer_and_drift_signals_survive_result(self):
+        from argparse import Namespace
+        from unittest.mock import patch
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / 'prepared'
+            case = 'r1_f5_reversal_playbook_zh'
+            PRU.main(['--prepare', '--host', 'codex', '--baseline', str(REPO_ROOT),
+                      '--cases', case, '--arms', 'plain', '--output', str(root)])
+            self.assertTrue(json.loads((root / f'precheck/{case}/plain/calibration.json').read_text())['passed'])
+            args = Namespace(output=root, cases=None, workers=1, resume=True, max_attempts=2,
+                             backoff_base=0, backoff_max=0, rate_limit_threshold=None, rate_limit_window=60,
+                             budget_tokens=None, allow_same_case_concurrency=True)
+            usage = dict(input_tokens=10, cached_input_tokens=0, output_tokens=1)
+            for identity, timeout in [('observer_failure', True), ('observer_failure', False),
+                                       ('model_mismatch', False), ('reasoning_mismatch', False)]:
+                def native(host, root, directory, *a):
+                    (directory / '1.final.md').write_text('Saved ' + '/' + 'home/private/person/file and ' + '/' + 'Users/test/private.md')
+                    (directory / '1.jsonl').write_text(json.dumps({'type': 'item.completed', 'item': {
+                        'type': 'command_execution', 'command': 'cat references/mining.md',
+                        'exit_code': 0, 'aggregated_output': 'cold content'}}) + '\n')
+                    if directory.name == 'reader':
+                        return dict(completed=False, identity_ok=False, native_identity_state=identity,
+                                    timed_out=timeout, observation_complete=False, native_turn_usage=usage)
+                    return dict(completed=True, identity_ok=True, native_identity_state=None,
+                                observation_complete=True, native_turn_usage=usage)
+                with patch.dict(PRU.os.environ, {'CI': ''}), \
+                        patch.object(PRU.PR, '_run_one_turn', side_effect=native) as calls, \
+                        patch.object(PRU, '_evaluate_writer', return_value={'passed': True}), \
+                        patch.object(PRU, '_evaluate_reader', return_value={'passed': True}):
+                    output = PRU.execute_all(args)
+                self.assertEqual(calls.call_count, 2)
+                record = output['records'][-1]
+                self.assertEqual(record['identity_drift'], identity != 'observer_failure')
+                self.assertEqual(output['breaker_reason'], 'identity_drift' if identity != 'observer_failure' else None)
+                self.assertEqual(record['timed_out'], timeout)
+                self.assertEqual(record['writer_cold_reads'], 1)
+                self.assertEqual(record['reader_cold_reads'], 1)
+                self.assertNotIn('/' + 'home/', record['writer_final_answer'])
+                self.assertNotIn('/' + 'Users/', record['reader_final_answer'])
+                self.assertEqual(record['reasoning'], 'medium')
+
+    def test_transient_reader_error_retries_instead_of_becoming_quality_failure(self):
+        from argparse import Namespace
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / 'prepared'
+            PRU.main(['--prepare', '--host', 'codex', '--baseline', str(REPO_ROOT), '--cases',
+                      'r1_f5_reversal_playbook_zh', '--arms', 'plain', '--output', str(root)])
+            args = Namespace(output=root, cases=None, workers=1, resume=False, max_attempts=2,
+                backoff_base=0, backoff_max=0, rate_limit_threshold=None, rate_limit_window=60,
+                budget_tokens=None, allow_same_case_concurrency=False)
+            usage = dict(input_tokens=10, cached_input_tokens=0, output_tokens=1)
+            readers = []
+            def native(host, root, directory, *a):
+                if directory.name == 'reader':
+                    readers.append(directory)
+                    if len(readers) == 1:
+                        return dict(completed=False, identity_ok=False, native_identity_state='observer_failure',
+                                    http_status=503, observation_complete=False, native_turn_usage=usage)
+                return dict(completed=True, identity_ok=True, native_identity_state=None,
+                            observation_complete=True, native_turn_usage=usage)
+            with patch.dict(PRU.os.environ, {'CI': ''}), \
+                    patch.object(PRU.PR, '_run_one_turn', side_effect=native), \
+                    patch.object(PRU, '_evaluate_writer', return_value={'passed': True}), \
+                    patch.object(PRU, '_evaluate_reader', return_value={'passed': True}):
+                output = PRU.execute_all(args)
+            self.assertEqual([r['state'] for r in output['records']], ['incomplete', 'passed'])
+            self.assertEqual(len(readers), 2)
+            self.assertIsNone(output['breaker_reason'])
 
 
 if __name__ == "__main__":
