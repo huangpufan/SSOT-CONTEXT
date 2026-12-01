@@ -3776,5 +3776,93 @@
         "rel_pct_resamples": 10000
       }
     }
+  },
+  "stage3_long_horizon_f4_v529": {
+    "suite": "long_horizon.py f4_software_12",
+    "host": "codex",
+    "model": "gpt-6.1-terra",
+    "reasoning": "medium",
+    "repeats": 3,
+    "total_shifts": 108,
+    "total_probes": 27,
+    "timeouts": 0,
+    "raw_archive": {
+      "path": "research/archives/2026-12-01-wave2-lh-v5.29.tar.gz",
+      "sha256": "591a588e51eff9b4cb20e137188d4cdfc85f49289993e2abdc3c916d1bcd5cdc",
+      "gitignored": true
+    },
+    "arms": {
+      "plain": {
+        "shift_passes": "20/36",
+        "mean_writer_accuracy": 0.849,
+        "probes_4_8_12": [
+          1.0,
+          0.8,
+          1.0
+        ],
+        "probe_avg": 0.933,
+        "warm_bytes_at_12": 2789.0,
+        "cum_eff01_at_12": 231837.6,
+        "cum_eff10_at_12": 1175172.0
+      },
+      "v5.28": {
+        "shift_passes": "21/36",
+        "mean_writer_accuracy": 0.858,
+        "probes_4_8_12": [
+          1.0,
+          0.8,
+          1.0
+        ],
+        "probe_avg": 0.933,
+        "warm_bytes_at_12": 4669.0,
+        "cum_eff01_at_12": 250923.0,
+        "cum_eff10_at_12": 1067883.0
+      },
+      "v5.29": {
+        "shift_passes": "21/36",
+        "mean_writer_accuracy": 0.858,
+        "probes_4_8_12": [
+          1.0,
+          0.8,
+          1.0
+        ],
+        "probe_avg": 0.933,
+        "warm_bytes_at_12": 4362.3,
+        "cum_eff01_at_12": 256573.1,
+        "cum_eff10_at_12": 1137776.3
+      }
+    },
+    "paired_comparisons_bootstrap_95ci": {
+      "v5.29_vs_v5.28": {
+        "warm_bytes_pct": -6.6,
+        "warm_bytes_ci": [
+          -11.0,
+          -2.8
+        ],
+        "eff01_pct": 2.3,
+        "eff01_ci": [
+          -6.8,
+          11.8
+        ],
+        "eff10_pct": 6.5,
+        "eff10_ci": [
+          0.7,
+          11.9
+        ]
+      },
+      "v5.29_vs_plain": {
+        "eff01_pct": 10.7,
+        "eff01_ci": [
+          5.9,
+          15.3
+        ],
+        "eff10_pct": -3.2,
+        "eff10_ci": [
+          -6.7,
+          -1.2
+        ],
+        "k_star": null
+      }
+    }
   }
 }

@@ -163,6 +163,9 @@ SSOT-CONTEXT 支持两种模式：
 | [`tools/ssot-codex-hook.sh`](./tools/ssot-codex-hook.sh) | 零 token Codex CLI `Stop` 钩子，遇机械错误以 JSON 阻断回传诊断并自带防死循环守卫。 | [Codex CLI 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-codex-cli-stop-hook) |
 | [`tools/ssot-session-audit.py`](./tools/ssot-session-audit.py) | 离线、只读、隐私脱敏聚合审计显式传入的 Codex / DSH 会话日志，不接触默认主目录或网络。 | [会话审计用法](./docs/2026-11-24-install-maintenance.md#optional-offline-redacted-session-audit-cli) |
 | [`tools/ssot-backlinks.py`](./tools/ssot-backlinks.py) | 移动或修订文档前，在显式授权的 Markdown 源文件范围内做确定性工作树反向链接查询。 | 运行 `python3 tools/ssot-backlinks.py --help` |
+| [`tools/ssot-survey.py`](./tools/ssot-survey.py) | 零 token 受限只读仓库勘测器（一次汇总文档与标题树、CI 命令、隐藏 `.*/skills/`、Codex 32 KB 链与 Git fix/revert 保护候选）。 | 运行 `python3 tools/ssot-survey.py --help` |
+| [`tools/ssot-shard.py`](./tools/ssot-shard.py) | 零 token 无损不变量分片器（支持 `--by-prefix` / `--by-topic` / `--by-owner`）、跨文档反链更新与 `verify-compaction` 校验。 | 运行 `python3 tools/ssot-shard.py --help` |
+| [`tools/ssot-merge-driver.py`](./tools/ssot-merge-driver.py) | 零 token 确定性 Git 三方合并驱动，自动合并并行分支对不变量表、任务路由表与地图列表的互斥新增（遇冲突失败封闭）。 | 运行 `python3 tools/ssot-merge-driver.py --print-config` |
 | [`tools/link-local.py`](./tools/link-local.py) | 将本机各 Agent 的 Skill 安装安全软链接到同一份持久化 SSOT-CONTEXT 源码仓，支持备份与回滚。 | [本机软链接指南](./docs/2026-11-24-install-maintenance.md#link-local-installations-to-one-checkout) |
 
 仓库根目录还提供符合 Agent Plugins 1.0.0 规范的 [`plugin.json`](./plugin.json) 清单（[说明](./docs/2026-11-24-install-maintenance.md#agent-plugins-100-manifest)）。

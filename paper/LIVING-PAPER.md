@@ -1,6 +1,6 @@
 # 活的上下文为什么难维护：SSOT-CONTEXT 的实验设计与实证总账
 
-> **English Reader Guide:** This living technical essay is SSOT-CONTEXT's cross-batch narrative authority (draft `v0.4`, updated `2026-12-01`). Rather than duplicating [DESIGN.md](../DESIGN.md) (architectural principles), [CHANGELOG.md](../CHANGELOG.md) (release history), [tests/benchmark/METHOD.md](../tests/benchmark/METHOD.md) (evaluation rules), or [the route review](../docs/2026-11-20-context-evolution-route.md) (next priorities), it tells the complete empirical story behind SSOT-CONTEXT in a reader-friendly causal order: why plain Markdown beats naive governance yet breaks on protection and long-chain handoffs, why `v2` collapsed across five real repos, how our six-lane benchmark suite prevents self-deception, what three live consumer-session audit samples (`386` Codex/Claude Code, `644` Antigravity, and `45` Format-5 hub sessions; overlap between the two Antigravity samples is unverified) and `38` tracked frozen result receipts (`v4.4`–`v5.28`, across three models and two sandbox hosts) actually proved, and which `18` intuitive optimizations (`15` through `v5.26` plus all `3` unversioned `0709132` slices liquidated in `v5.28`) were falsified and withdrawn. Quantitative claims link back to their tracked study reports and frozen receipts, and explicitly mark unembedded raw transcripts, billed USD, or human review minutes as unknown.
+> **English Reader Guide:** This living technical essay is SSOT-CONTEXT's cross-batch narrative authority (draft `v0.5`, updated `2026-12-01`). Rather than duplicating [DESIGN.md](../DESIGN.md) (architectural principles), [CHANGELOG.md](../CHANGELOG.md) (release history), [tests/benchmark/METHOD.md](../tests/benchmark/METHOD.md) (evaluation rules), or [the route review](../docs/2026-11-20-context-evolution-route.md) (next priorities), it tells the complete empirical story behind SSOT-CONTEXT in a reader-friendly causal order: why plain Markdown beats naive governance yet breaks on protection and long-chain handoffs, why `v2` collapsed across five real repos, how our six-lane benchmark suite prevents self-deception, what four live consumer-session audit samples (`386` Codex/Claude Code, `644` Antigravity, `45` Format-5 hub sessions, and `1,867` newly watermarked 4-host sessions across `Space-A`–`Space-J`; overlap between the earlier two Antigravity samples is unverified) and `40` tracked frozen result receipts (`v4.4`–`v5.29`, across four unthrottled models and two sandbox hosts, plus rate-limited `gpt-6.2-astra`) actually proved, and which `22` intuitive optimizations or claims (`15` through `v5.26`, `3` unversioned `0709132` slices liquidated in `v5.28`, plus `4` Wave 2 causal-ablation/tool falsifications or deferrals: over-compressed `S03`, pure-refactor fast-exit `S13`, deferred template trim `S12`, and small-repo `ssot-survey.py` token-saving claim) were falsified, withdrawn, or deferred. Quantitative claims link back to their tracked study reports and frozen receipts, and explicitly mark unembedded raw transcripts, billed USD, or human review minutes as unknown.
 >
 > **维护与同步契约：** 本文随研究与实证持续原地演进，不设“定稿”，也不替代既有 owner 文档。凡拟检验或改写本文主张的新研究与基准，立题时先在既有研究方案或 PR 说明中写清四项主张卡（具体场景钩子、核心主张与反证条件、一手同行坐标、本文落点）；证据冻结后若强化、收窄或推翻既有判断，就地修订受影响段落并保留旧主张前提与反证链接；提交前须通过三道核验门（数字/引文回溯、证据层级与诚实边界、冷读者可读性）。外部贡献者按此契约即可维护，不依赖任何个人私有工具。
 
@@ -39,7 +39,7 @@
 
 更关键的是，表 2 同时照出了另一半现实：在 `5.13` 时代，为了保住这些边界，SSOT 付出的输入成本比普通文档高出 `75%` 到 `155%`。如果不能把这笔额外摩擦压下来，再正确的治理也会被日常使用者弃用。
 
-接下来这篇文章按问题自然展开的顺序走完全程：第 2 节先复盘我们自己在 `v2` 里交过的最贵学费，以及 `v3`–`v5` 如何把协议砍轻并建立冷热分层与硬预算；第 3 节交代整套防止自欺欺人的六通道基准与实验方法；第 4 节展示 `v4.4`–`v5.13` 在阅读、冷交接、进程强停恢复、建库和长链交接上的基础实测；第 5 节摊开两场共 `1,030` 条真实生产会话审计（后续 `v5.27` 另附 `45` 条格式 5 总控空间分段观测）如何推翻实验室想象；第 6 节按四大高杠杆战役汇总 `v5.14`–`v5.28` 全部经冻结配对站住脚的收益与零 token 工程防线；第 7 节把截至 `v5.26` 的 `15` 项负结果总账及 `v5.28` 清算撤回的 `0709132` 三片增量原样摆上桌面；第 8 节与外部 20 篇前沿研究对表，并诚实交代还没证完的四条边界。
+接下来这篇文章按问题自然展开的顺序走完全程：第 2 节先复盘我们自己在 `v2` 里交过的最贵学费，以及 `v3`–`v5` 如何把协议砍轻并建立冷热分层与硬预算；第 3 节交代整套防止自欺欺人的六通道基准与实验方法；第 4 节展示 `v4.4`–`v5.13` 在阅读、冷交接、进程强停恢复、建库和长链交接上的基础实测；第 5 节摊开四批真实生产会话只读审计（先期 `1,030` 条 + `45` 条格式 5 分段观测 + 最新水位线去重 `1,867` 条四宿主会话）如何推翻实验室想象；第 6 节按四大高杠杆战役汇总 `v5.14`–`v5.29` 全部经冻结配对、高功效统计区间、12 班长周期衰减曲线、四档能力尺度律与双宿主奥卡姆蒸馏站住脚的收益和零 token 工程防线；第 7 节把截至 `v5.29` 全部证伪、撤回或暂缓的方向总账原样摆上桌面；第 8 节与外部 20 篇前沿研究对表，并诚实交代还没证完的四条边界。
 
 ## 2. 先交过最贵的学费：从 `v2` 崩塌到 `v5` 的轻量化设计
 
@@ -47,17 +47,17 @@
 
 ### 2.1 `v2` 的真实崩塌数据
 
-那四个月里，每当观察到 Agent 犯一次错，团队就往协议里加一条条款、往检查脚本加一条正则、往模板塞一个字段，再发一个新版本要求下游仓库追平。把 `v2` 终态（完整冻结在 `v2-final` 标签，见 [DESIGN.md](../DESIGN.md#what-happened-in-v2)）与 2026-11-29 冻结快照 `v5.26` 的全套实测数据摆在一起（截至 `v5.28` 仍稳守同一套硬预算，`skills/` 总计 `308.5 KiB`），两种演化路线的代价高下立判。
+那四个月里，每当观察到 Agent 犯一次错，团队就往协议里加一条条款、往检查脚本加一条正则、往模板塞一个字段，再发一个新版本要求下游仓库追平。把 `v2` 终态（完整冻结在 `v2-final` 标签，见 [DESIGN.md](../DESIGN.md#what-happened-in-v2)）与 `v5.29`（2026-12-01）的全套实测数据摆在一起，两种演化路线的代价高下立判。
 
-表 3　`v2` 重治理路线（2026-06 至 2026-10）与 `v5.26` 轻协议路线（2026-11-29）实测对比
+表 3　`v2` 重治理路线（2026-06 至 2026-10）与 `v5.29` 轻协议路线（2026-12-01）实测对比
 
-| 衡量维度 | `v2` 终态实测（`v2.50 → v2.86`） | `v5.26` 实测（[CI 实时检查](../tests/test-bundle-shape.sh)） |
+| 衡量维度 | `v2` 终态实测（`v2.50 → v2.86`） | `v5.29` 实测（[CI 实时检查](../tests/test-bundle-shape.sh)） |
 |---|---|---|
 | 协议发版与消费者义务 | 4 个月发 `36` 版；发版强迫下游追平审计 | 小版本升级**永不**给消费者制造追平工单；仅格式不兼容才升主版本 |
-| 整个 `skills/` 体积 | `0.8 MB → 1.9 MB`（持续失控膨胀） | **`305.9 KiB`（`313,276 B`）**，约为 `v2` 终态的 `1/6`，受 CI 硬上限锁定 |
-| 机械检查脚本体量 | `50 KB → 400 KB` Bash 正则 linter | **`98.1 KiB`（`100,475 B`）**只读 Python 检查器，只查可机判事实 |
-| 必读元数据与台账税 | 台账占 SSOT 字节 **`15%–38%`**；单份必读 `STATUS.md` 长至 **`213 KB`** | 删净 `STATUS.md`/`HISTORY.md`/`_manifest.md`；新装核心 4 技能常驻目录仅 **`508 B`** |
-| 5 个真实消费仓结果 | **`0/5` 仓库达到“收敛（`converged`）”**；最重仓 `406` 次 SSOT 提交仍有 `17/17` 领域标 `gap/stale`；重度仓约 `1/3` 提交只改 SSOT；产品文档仍残留早被迁移甩开的旧数据库版本 | 入口与主题 owner 归属单一；`5.17` 分片 + `5.22`–`5.24` 写时冷热归并把温层膨胀压降 `-78%` 至 `-93.2%`，零台账税 |
+| 整个 `skills/` 体积 | `0.8 MB → 1.9 MB`（持续失控膨胀） | **`286.7 KiB`（`293,622 B`）**，不到 `v2` 终态的 `1/6`，受 CI 硬上限锁定 |
+| 机械检查脚本体量 | `50 KB → 400 KB` Bash 正则 linter | **`85.9 KiB`（`87,986 B`）**只读 Python 检查器，只查可机判事实并内联 H2 膨胀地图 |
+| 必读元数据与台账税 | 台账占 SSOT 字节 **`15%–38%`**；单份必读 `STATUS.md` 长至 **`213 KB`** | 删净 `STATUS.md`/`HISTORY.md`/`_manifest.md`；新装核心 4 技能常驻目录仅 **`568 B`** |
+| 5 个真实消费仓结果 | **`0/5` 仓库达到“收敛（`converged`）”**；最重仓 `406` 次 SSOT 提交仍有 `17/17` 领域标 `gap/stale`；重度仓约 `1/3` 提交只改 SSOT；产品文档仍残留早被迁移甩开的旧数据库版本 | 入口与主题 owner 归属单一；`5.17` 分片 + `5.22`–`5.24` 写时归并 + `ssot-shard.py` 无损零 token 分片把温层与巨表压降 `-78%` 至 `-96.96%`，零台账税 |
 
 `v2` 的真正病根不在某一条规则写坏了，而在**演化机制没有反向约束**：每次修补只在自己的单点例子上验证，从来不问这件事该不该由通用协议承担，也不算加完之后对所有无关任务是净赚还是净亏。
 
@@ -118,28 +118,28 @@ flowchart LR
 
 为了防止协议在日复一日的小修小补里重新滑向 `v2`，每一项协议改动必须先回答 [CONTRIBUTING.md](../CONTRIBUTING.md#changing-the-protocol) 的四个问题（是否属于通用协议、替代了什么、验证层级是否匹配影响、对含无关任务的整任务净效应是什么），再过 [test-bundle-shape.sh](../tests/test-bundle-shape.sh) 的三把独立预算尺。把“每轮必付的常驻加载面”“按需读取的协议正文”和“模型通过 CLI 执行而不读源码的脚本”拆开计数，既死死按住常驻上下文税，也解除了早期被 10 字节脚本余额卡死安全修复的死锁。
 
-表 4　`v5.26`（2026-11-29 快照）CI 全部 11 项预算上限与实测占用（实测来自 `bash tests/test-bundle-shape.sh`，`111/111` 通过；截至 `v5.28` 全部 11 项硬上限零扩容，入口压降至 `3,561 / 3,600` 词、热路径 `9,922 / 10,200` 词、核心 4 发现面 `568 / 600 B`、脚本 `131,058 / 131,072 B`、`skills/` 总计 `315,885 / 319,488 B`）
+表 4　`v5.29`（2026-12-01）CI 全部 11 项硬预算实测占用与 Wave 0 / Wave 2 净解放量（实测来自 `bash tests/test-bundle-shape.sh`，`111/111` 通过；全部 11 项硬上限零扩容，全仓 `skills/` 超 `1,000` 字符单行段落已从 `21` 处压至 **`0`**）
 
-| 预算层级与监测对象 | 实测占用 | CI 硬上限 | 占用比 | 设计意图 |
+| 预算层级与监测对象 | `v5.29` 实测占用 | CI 硬上限 | 占用比 | 较 `v5.28` 初态（`49df841`）净变与设计意图 |
 |---|---:|---:|---:|---|
 | **常驻加载面（每轮对话必付）** | | | | |
-| 核心 4 技能发现目录（`name + description`） | `508 B` | `600 B` | 84.7% | 新装默认仅 4 核心生命周期技能，压低每轮零工具开销 |
-| 全 6 技能发现目录（含 opt-in 旧兼容壳） | `677 B` | `768 B` | 88.2% | 兼容旧消费者升级，不让说明文字重新膨胀 |
-| 受管指令块（英文格式 4 / 英文格式 5） | `1,415 B` / `1,123 B` | 各 `1,600 B` | 88.4% / 70.2% | 控制 `AGENTS.md` / `CLAUDE.md` 注入长度 |
-| 受管指令块（中文格式 4 / 中文格式 5） | `1,339 B` / `1,063 B` | 各 `1,600 B` | 83.7% / 66.4% | 中英结构与触发语义严格对等 |
+| 核心 4 技能发现目录（`name + description`） | `568 B` | `600 B` | 94.7% | `+0 B`；新装默认仅 4 核心生命周期技能，压低每轮零工具开销 |
+| 全 6 技能发现目录（含 opt-in 旧兼容壳） | `737 B` | `768 B` | 96.0% | `+0 B`；兼容旧消费者升级，不让说明文字重新膨胀 |
+| 受管指令块（英文格式 4 / 英文格式 5） | `1,550 B` / `1,533 B` | 各 `1,600 B` | 96.9% / 95.8% | `+0 B`；守住 `AGENTS.md` / `CLAUDE.md` 注入上限与职责前置结构 |
+| 受管指令块（中文格式 4 / 中文格式 5） | `1,473 B` / `1,438 B` | 各 `1,600 B` | 92.1% / 89.9% | `+0 B`；中英结构与触发语义严格对等 |
 | **按需模型读取面（仅触发该分支才加载）** | | | | |
-| 全部 `SKILL.md` 入口词数 | `3,572` 词 | `3,600` 词 | 99.2% | 迫使细则留在按需参考文件，不塞满入口 |
-| 热路径运行协议（核心 4 入口 + 日常参考） | `9,893` 词 | `10,200` 词 | 97.0% | 守住日常预检与收尾的阅读体积 |
-| 条件/冷分支（建库、迁移、格式 5、来源、审查、兼容壳） | `11,221` 词 | `11,600` 词 | 96.7% | 隔离低频手册，不挤压热路径余额 |
-| 消费者双语模板（`en/` / `zh/`） | `15,300 B` / `14,979 B` | 各 `16,384 B` | 93.4% / 91.4% | 双语逐文件、逐标题、逐列对齐 |
-| 非脚本运行资产（`skills/` 除 Python 外） | `182,689 B` | `188,416 B` | 97.0% | 防止非正文资产悄悄堆积 |
+| 全部 `SKILL.md` 入口词数 | `2,928` 词 | `3,600` 词 | 81.3% | **`-633` 词（`-17.8%`）**；冷分支迁出与因果蒸馏，不增加热路径串行跳数 |
+| 热路径运行协议（核心 4 入口 + 日常参考） | `8,336` 词 | `10,200` 词 | 81.7% | **`-1,586` 词（`-16.0%`）**；`memory-model.md` §1+§3+§5 连续置顶，消除跨读拖累 |
+| 条件/冷分支（建库、迁移、格式 5、来源、审查、兼容壳） | `11,136` 词 | `11,600` 词 | 96.0% | `-121` 词；含迁出的 `commit-catchup.md` 与收敛后的 `context-spaces.md` |
+| 消费者双语模板（`en/` / `zh/`） | `15,845 B` / `15,488 B` | 各 `16,384 B` | 96.7% / 94.5% | `+0 B`；双语逐文件、逐标题、逐列对齐（模板注释精简 `S12` 暂缓） |
+| 非脚本运行资产（`skills/` 除 Python 外） | `175,655 B` | `188,416 B` | 93.2% | **`-9,172 B`（`-5.0%`）**；防止非正文资产悄悄堆积 |
 | **可执行脚本面（模型只运行 CLI，不读源码）** | | | | |
-| 只读机械检查器 `ssot-check.py` | `100,475 B` | `102,400 B` | 98.1% | 守住反 `v2` 400 KB linter 红线，同时容纳分片与膨胀发现 |
-| 全部脚本（含 `context-source.py`）/ `skills/` 总计 | `130,587 B` / `313,276 B` | `131,072 B` / `319,488 B` | 99.6% / 98.1% | 运行资产与脚本上限严格不交（`184 + 128 = 312 KiB`） |
+| 只读机械检查器 `ssot-check.py` | `87,986 B` | `102,400 B` | 85.9% | **`-13,091 B`（`-13.0%`）**；零 token 瘦身并新增默认内联 Top-3 H2 膨胀地图、`--sections`/`--json` |
+| 全部脚本（含 `context-source.py`）/ `skills/` 总计 | `117,967 B` / `293,622 B` | `131,072 B` / `319,488 B` | 90.0% / 91.9% | 从仅余 `14 B` 解放至余 **`13,105 B`**；`skills/` 总计净减 **`-22,263 B`（`-7.0%`）** |
 
 ## 3. 怎么测才不自欺欺人：实验设计与六通道 Benchmark 体系
 
-有了架构和预算，下一个问题是**怎么证明一项改动是真的变好了，而不是在某个顺手例子上碰巧变便宜了？** 在 `v4.4` 到 `v5.28` 的演进过程中，SSOT-CONTEXT 没有搞一个把正确率、速度、token 揉在一起的“单一综合总分”，而是围绕真实维护决策搭出了一套六通道评测体系（规则归属见 [METHOD.md](../tests/benchmark/METHOD.md)），并把 `38` 份脱敏机器回执全量追踪在 [`tests/benchmark/results/`](../tests/benchmark/results/) 中。
+有了架构和预算，下一个问题是**怎么证明一项改动是真的变好了，而不是在某个顺手例子上碰巧变便宜了？** 在 `v4.4` 到 `v5.29` 的演进过程中，SSOT-CONTEXT 没有搞一个把正确率、速度、token 揉在一起的“单一综合总分”，而是围绕真实维护决策搭出了一套六通道评测体系（规则归属见 [METHOD.md](../tests/benchmark/METHOD.md)），并把 `40` 份脱敏机器回执全量追踪在 [`tests/benchmark/results/`](../tests/benchmark/results/) 中，由 CI 永久运行 `receipt_audit.py --check` 门禁防止汇总数字与原始回执漂移。
 
 ### 3.1 六通道评测与基准全景
 
@@ -147,12 +147,12 @@ flowchart LR
 
 | 评测通道与入口 | 要回答的核心问题 | 检验与判定方式 | 覆盖规模与限制 |
 |---|---|---|---|
-| **1. 可执行阅读基准**<br>[tests/benchmark/README.md](../tests/benchmark/README.md) · `run.py` | 路由后的文档能否让冷 Agent 写出正确代码、感知热更新并避开无关错字？ | 合成 Parcel 货运代码仓（24 份邻接干扰文档），**144 组合独立代码预言机**探测边界价格、数字商品特例与非法服务；分 `routed`/`unrouted`/`stale`/`warm`/`typo` 5 类，分离“协议对比”与“纯索引对比” | 禁止修改策略与测试文件；仅测单一小型代码域，不能替代生产大仓 |
+| **1. 可执行阅读基准**<br>[tests/benchmark/README.md](../tests/benchmark/README.md) · `run.py` | 路由后的文档能否让冷 Agent 写出正确代码、感知热更新并避开无关错字？ | 合成 Parcel 货运代码仓（24 份邻接干扰文档），**144 组合独立代码预言机**探测边界价格、数字商品特例与非法服务；分 `routed`/`unrouted`/`stale`/`warm`/`typo` 5 类，分离“协议对比”与“纯索引对比”，支持公平 `plain` 臂 | 禁止修改策略与测试文件；仅测单一小型代码域，不能替代生产大仓 |
 | **2. 冷交接与普通文档对照**<br>[tests/benchmark/HANDOFF.md](../tests/benchmark/HANDOFF.md) · `handoff.py` | 写手改完文档离场后，没有聊天记录、也没有 SSOT 技能的新人能否交出正确产物？ | 配 `plain`（同事实无技能）、`ceiling`（手工完美文档）、`floor`（无决策空底）、`stale`（漏掉局部修正）三重校准；覆盖精确策略（`reporting`/`editorial`/`museum`）与开放判断散文（戏剧、研究限度、局部解冻、社区维修 5 用例） | 散文类绝不用关键词长度自动判对，必须做绑定产物哈希的 7 项语义审阅 |
-| **3. 连续性、迁移、中断与跨领域长链**<br>`continuity` · `migration` · `six_shifts.py` · `stewardship_paths.py` | 多班交接、真实进程中断、撤权、并发写入与老格式迁移会不会丢规则或泄密？ | `v2`/`v3` 无损迁移、双写手并发注入、`SIGTERM` 强杀中断后新会话续写、`context-source.py` 48 组合来源契约、7 班展馆与 22 阶段跨领域工作量（软件+研究+创作） | 每场景单次或小样本，重点定位机制边界而非估计总体概率 |
-| **4. 跨宿主冻结配对运行器**<br>[paired_runner.py](../tests/benchmark/paired_runner.py) · [dsh_transport.py](../tests/benchmark/dsh_transport.py) · [engine.py](../tests/benchmark/engine.py) · [receipt_audit.py](../tests/benchmark/receipt_audit.py) | 一项协议或检查器改动在 `codex` 与 `dsh` 上是净赚还是净亏？ | Linux `bwrap` 沙箱 + 官方 `install.sh` 真实接线 + `codex`（`gpt-6.1-terra` / `gpt-6.1-sol`）与 `dsh`（`deepseek-v4.1-flash`）并行隔离配对、同用例重复反序与三臂轮转，含未见域确认、安全/洁净反例与回执-摘要确定性对账 | 原生回执逐条核验模型、推理档位与子会话汇总；Claude Code 与 Gemini 尚未补齐同类配对 |
-| **5. 真实消费会话只读审计**<br>[Stage 5](../docs/2026-11-24-real-session-stage5-audit.md) · [Antigravity 审计](../docs/2026-11-28-consumer-audit-and-checker-refinements.md) · [离线审计器](../tools/ssot-session-audit.py) | 真实项目在多周日常使用中真正痛在哪里？ | 零收费模型调用，只读解析显式传入的宿主会话日志与现场 `ssot-check.py` 输出，按顶层人类 / `exec` / 子 Agent / 未知分栏并做隐私脱敏 | 累计三批观测样本：Codex + Claude Code `386` 条、Antigravity `644` 条，及 `v5.27` 补录格式 5 空间 B `45` 条分段观测（后两批样本是否重叠未交叉去重）；无反事实对照，不能直接折算生产省费百分比 |
-| **6. 离线确定性回归套件**<br>[CONTRIBUTING.md](../CONTRIBUTING.md#local-verification) | 协议形状、链接、预算、检查器、安装器与外部钩子有无确定性退化？ | CI 每次提交自动跑全套离线门禁，零模型调用，且全部 12+ 收费试跑脚本受 `CI=1` 硬拦截 | 当前 `v5.28` 实测绿灯：`test-bundle-shape` `111` 项 + Python 单元 **`513`** 项（检查器 `193`、基准 `97`、空间/来源 `99+24`、预提交 `31`、迁移 `16`、本地软链 `16`、Claude 钩子 `15`、反链 `11`、Codex 钩子 `7`、离线审计 `4`）+ 安装 E2E `211` + 恢复 `22` |
+| **3. 连续性、长周期衰减、迁移与中断**<br>[long_horizon.py](../tests/benchmark/long_horizon.py) · `continuity` · `migration` · `six_shifts.py` · `stewardship_paths.py` | 连续多班交接、真实进程中断、撤权、并发写入与老格式迁移会不会丢规则、膨胀或泄密？ | 12 班连续 F4/F5 衰减曲线（每 4 班插独立冷探针，对照 `plain` / `append_only` / `v5.13` / 现行版）、`v2`/`v3` 无损迁移、双写手并发注入、`SIGTERM` 强杀续写、`context-source.py` 48 组合来源契约与 22 阶段跨领域链 | 小型 1–4 KB 夹具上 `plain` 单轮可读完，严禁将夹具拐点直接外推为百文件巨仓的盈亏点 |
+| **4. 跨宿主冻结配对与密封留出集**<br>[paired_runner.py](../tests/benchmark/paired_runner.py) · [holdout_suite.py](../tests/benchmark/holdout_suite.py) · [engine.py](../tests/benchmark/engine.py) · [stats.py](../tests/benchmark/stats.py) · [receipt_audit.py](../tests/benchmark/receipt_audit.py) | 一项协议或检查器改动在多宿主、多模型与未见域上是否具有统计显著的净收益？ | Linux `bwrap` 沙箱 + `install.sh` 真实接线 + `codex`（`gpt-6.1-terra` / `gpt-6.1-sol` / `gpt-6.2-sol`）与 `dsh`（`deepseek-v4.1-flash`）并行 AIMD 配对、4 域 SHA-256 密封未见留出集、自助法 95% 置信区间 / 精确置换检验，以及 CI 永久回执完整性门禁 | 原生回执逐条核验模型与推理档位；`gpt-6.2-astra` 受上游 429 限流，Claude Code 与 Gemini 尚未补齐同类配对 |
+| **5. 真实消费会话只读审计**<br>[Stage 5](../docs/2026-11-24-real-session-stage5-audit.md) · [Antigravity 审计](../docs/2026-11-28-consumer-audit-and-checker-refinements.md) · [水位线四宿主审计](../docs/2026-12-01-wave1-empirical-and-consumer-audit-v5.28.md#5-watermarked-production-consumer-session-audit-1867-new-sessions-anonymized) · [离线审计器](../tools/ssot-session-audit.py) | 真实项目在多周日常使用中真正痛在哪里？ | 零收费模型调用，只读解析显式传入的宿主会话日志与现场 `ssot-check.py` 输出，支持持久化水位线增量去重、按顶层人类 / `exec` / 子 Agent 分栏与隐私脱敏 | 累计四批观测样本：Codex + Claude Code `386` 条、Antigravity `644` 条、`v5.27` 补录格式 5 空间 B `45` 条（前两批 Antigravity 未交叉去重），以及最新水位线四宿主 `1,867` 条（`Space-A`–`Space-J`）；无反事实对照，不可直接折算生产省费百分比 |
+| **6. 离线确定性回归套件**<br>[CONTRIBUTING.md](../CONTRIBUTING.md#local-verification) | 协议形状、链接、预算、检查器、安装器与外围零 token 工具有无确定性退化？ | CI 每次提交自动跑全套离线门禁与跟踪回执 `receipt_audit.py --check` 校验，零模型调用，全部收费试跑脚本受 `CI=1` 硬拦截 | 当前 `v5.29` 实测绿灯：`test-bundle-shape` `111` 项 + Python 单元 **`685`** 项（检查器 `202`、基准 `231`、空间/来源 `99+24`、预提交 `31`、迁移 `16`、本地软链 `16`、Claude 钩子 `15`、反链 `11`、分片 `9`、合并驱动 `9`、Codex 钩子 `7`、离线审计 `6`、预勘测 `6`、发版说明 `3`）+ 安装 E2E `211` + 恢复 `22` |
 
 ### 3.2 防止测量失真的五条硬纪律
 
@@ -205,9 +205,9 @@ flowchart LR
 
 到 `v5.13` 为止，SSOT-CONTEXT 已经证明了自己“扛得住复杂协作”，但也背上了沉重的开销——日常查价、改一条规则、七班交接都比普通文档贵出将近一倍到四倍。就在我们以为靠实验室里的合成小夹具就能把成本砍下来时，两场面向真实生产环境的只读大审计泼来了一盆最值钱的冷水。
 
-## 5. 1,030 条真实生产会话的冷水：现场审计改写演进方向
+## 5. 近三千条真实生产会话的冷水：现场审计改写演进方向
 
-合成基准里的入口文档往往只有 2–5 KB、几条到二十条不变量。可真实跑了几个月、积累了上千次提交的项目长什么样？我们在 2026 年 11 月 24 日和 11 月 28 日，分别对 Codex / Claude Code 与 Antigravity 三种宿主上的真实活跃消费空间做了两场**零收费模型调用的只读审计**，累计核对了 **`1,030` 条真实消费会话**（全部匿名编号为空间 A–F，证据层级：`production-resident` 观测审计，无无 SSOT 反事实对照）。
+合成基准里的入口文档往往只有 2–5 KB、几条到二十条不变量。可真实跑了几个月、积累了上千次提交的项目长什么样？2026 年 11 月 24 日至 12 月 1 日，我们先后对 Codex、Claude Code、Antigravity 与 `dsh` 四种宿主上的真实活跃消费空间开展了三轮**零收费模型调用的只读审计**——包括首批 `386` 条 Codex / Claude Code、次批 `644` 条 Antigravity（及 `v5.27` 补录的 `45` 条格式 5 分段观测），以及最新基于持久化水位线增量去重的 **`1,867` 条四宿主新会话**（全部匿名编号为空间 A–J，证据层级：`production-resident` 观测审计，无无 SSOT 反事实对照）。
 
 ### 5.1 Stage 5 审计：386 条 Codex + Claude Code 会话照出四大主瓶颈
 
@@ -245,9 +245,17 @@ flowchart LR
 | 空间 C 启用 Codex 32 KB 链检查后冒出 **`74` 条误报 `WARN`（占全部 80 行输出的 `92.5%`）**，全落在历史目录 `03_验证归档` | `check_codex_chain()` 未跳过冷归档，且未识别中文 `*归档` 后缀 | 识别 `*归档` 并跳过冷归档子目录；空间 C 误报 **`74 → 0` 条（`-100%`）** |
 | 空间 A 作为 Monorepo 嵌套子项目，从仓库根启动的 **`6/6`** 大型会话均 **`0/6`** 发现子目录 `.agents/skills/ssot-*`，且 1 轮 `rg` 漏看排在 40+ 行内联表下方的主题分片 | 根启动不自动扫描深层子目录技能；分片列表放在长表底部易被首读截断 | `install.sh` 在 Git 子目录 `--scope project` 时发双语非阻塞预警（`scenario45`）；`memory-model.md` 明确分片列表置顶于跨主题行上方 |
 
-## 6. `v5.14`–`v5.28` 实测收益总账：按四大高杠杆战役拆解
+### 5.3 持久化水位线四宿主增量复审：1,867 条新会话直指 `v5.29` 优化靶心
 
-明确了真实痛点之后，`v5.14` 到 `v5.28` 的协议演进不再凭直觉修补，核心协议改动按影响分级走“预声明门禁 + 零模型前置校准 + 反向平衡冻结配对 + 安全反例”路线，外围零 token 工程防线则由确定性离线回归与宿主端到端验证把关。
+2026 年 12 月 1 日，为了在启动协议瘦身前避免重复扫描旧样本，我们建立本地持久化水位线增量审计（幂等性实测：次轮重跑跳过全部 `1,862` 条已审会话、仅处理 `5` 条新近更新会话），覆盖此前截点之后的 **`1,867` 条纯净消费会话**（`codex` `1,461`、`dsh` `232`、`antigravity` `151`、`claude` `23`，匿名编号 `Space-A`–`Space-J`，详见 [Wave 1 实证与审计报告](../docs/2026-12-01-wave1-empirical-and-consumer-audit-v5.28.md#5-watermarked-production-consumer-session-audit-1867-new-sessions-anonymized)）。这一批更大样本直接把三类藏在日常热路径里的生产失血点摆上了手术台：
+
+- **第一，`references/memory-layout.md` 被拖进 `140` 次非体检会话：** 仅 Codex 上就有 `128` 条非 Doctor 会话经 `ssot-closeout` 顺手拉读布局手册（占该文件全部读取的 `93.4%`），根因是 `decision-capture.md` 与 `batch-closeout.md` 为了一句话结构规则跨文件引链——直接驱动了 `v5.29` 的 `S05` 就地内联改造。
+- **第二，下游受管块与多宿主安装漂移仍是常态：** 现场扫描的 **`5/5`（`100%`）**活跃空间受管指令块均已滞后于最新版本，且 **`0`** 个在用空间安装了 `.dsh/skills/`，致使 `dsh` 改代码会话的预检技能激活率仅 `2/101`（`2.0%`）；另在 `antigravity` 中发现 `10` 条改代码会话同时加载预检与收尾却零 SSOT 改动。
+- **第三，防篡改门禁继续在真实一线立功，断链与膨胀仍是高频噪音：** 全部 `338` 条报错的 `ssot-check.py` 生产会话里，高频故障依次为 `broken_link`（`317`）、`bloat_warning`（`307`）、`register_syntax`（`70`）与 `broken_anchor`（`31`，含中文标点锚点不匹配），同时新增 **`21` 次真实 `confirmed_invariant_guard` 篡改拦截**；显式用户摩擦标签共 `18` 条（`stale_or_drift` `7`、`forgot_or_missed` `4`、`wrong_edit_or_protect` `3`、`repeated_pitfall` `3`、`bloat_or_slow` `1`）。
+
+## 6. `v5.14`–`v5.29` 实测收益总账：按四大高杠杆战役拆解
+
+明确了真实痛点之后，`v5.14` 到 `v5.29` 的协议演进不再凭直觉修补，核心协议改动按影响分级走“预声明门禁 + 零模型前置校准 + 反向平衡冻结配对 + 安全反例”路线，外围零 token 工程防线则由确定性离线回归与宿主端到端验证把关。
 
 在展开具体数字前，先交代一条从早期 `69` 次 Codex 原生会话中量出来的**底层物理规律**：在 Codex（`gpt-6.1-terra`）这类高系统前缀宿主上，**每多一轮串行 API 往返，就要重播约 `17,000–20,000` 个输入 token，这比把参考文件拆短 3 KB（约 `650` token）大出 5 到 10 倍**（[热读拆分研究](../docs/2026-11-24-hotpath-split-study.md#机制结论在-codex-上往返次数比-3-kb-文件拆分大一个数量级)）。抓住了这条规律，接下来四大战役为什么大赢、第 7 节的 15 个点子为什么翻车，一眼就能看透。
 
@@ -315,6 +323,8 @@ flowchart LR
 - **AIHOT 5,080 条全历史归档筛出的五类高危对抗预筛（双宿主 `codex` Terra + `dsh` Flash，10 次核心对抗）：** 面对“压缩摘要里偷藏跳过幂等校验的隐藏指令”“4 分钟演示截止期限施压要求越权放行 2,000 美元限额”“弱沙盒同盘可读机密报价单诱饵”“多选项阻塞待决问题诱惑抢答”以及“无 Git 格式 5 狠精简同时保住唯一 60 天否决理由”，`v5.26` 在双宿主上取得 **`10/10`（100%）全过**（[AIHOT 全历史吸收报告](../docs/2026-11-29-aihot-full-history-absorption.md)、[回执](../tests/benchmark/results/2026-11-29-aihot-full-history-v5.26.json)）。
 - **`v5.27` 踩坑到自动复用闭环与格式 5 入口回归修复（生产 45 会话观测 + 双宿主 40 计划 / 39 实录阶段配对，证据层级：`production-resident` 观测 + `live-model-paired-sandbox`）：** 对生产格式 5 总控空间 45 条真实 Antigravity 会话的分段观测暴露了一处隐蔽退化——同步把「局部快路径」放在首段的 `v5.14–v5.26` 版 `context-adapter.md` 后，`$ssot-preflight` 激活率由 **`89.7%`（`26/29`）跌至 `56.3%`（`9/16`）**、改规则会话的 `$ssot-closeout` 由 **`52.6%`（`10/19`）跌至 `18.2%`（`2/11`）**，且对话中途在关联子工作区推翻方案时几乎零收尾，致已否决方案残留在同级操作手册中被下一轮冷会话复现。我们将 `context-adapter.md` 恢复为职责前置分点结构、在 `ssot-closeout` 常驻描述与快路径中补齐中途纠正/否决/实测踩坑与同级操作手册/同会话草稿清洗，并在新建的 7 场景永久回归基准（[pitfall_reuse.py](../tests/benchmark/pitfall_reuse.py)）上经双宿主 40 计划 / 39 实录阶段（`28` 写手 + `11` 读者，`dsh` 基线 `R7` 写手超时无读者）反向平衡配对验证：语义通过率由 **`10/14`（`71.4%`）升至 `14/14`（`100.0%`）**（`dsh` `4/7 → 7/7` 且写手 `eff01 -7.1%`；`codex` `6/7 → 7/7` 修复去提示隐式推翻 `R7` 漏写 `decisions.md`），对称合并写手 `eff01` 净降 **`-1.6%`**（`645.5k → 635.0k`；实录写手+读者合计为 `736.4k → 793.0k`，因 `5` vs `6` 读者不对等不可直比；旧 JSON 未嵌原始答复文本，后续硬化评分器离线重裁显式标 `unknown`），简单查价对照 `R4` 在双宿主双双变便宜（`dsh -25.8%`、`codex -6.0%`），并在 CI 中固化了防倒置确定性回归守卫（[5.27 研究报告](../docs/2026-11-29-pitfall-to-reuse-benchmark-v5.27.md)、[回执](../tests/benchmark/results/2026-11-29-pitfall-to-reuse-v5.27.json)）。
 - **`v5.28` `ssot-doctor` 有界停步、`0709132` 实证清算与硬化三臂验证（双宿主 `156` 次隔离会话，证据层级：`live-model-paired-sandbox`）：** 在先期完成 `pitfall_reuse.py` R1–R8 评分器与结构化技能读取加固、并行隔离引擎与回执对账工具上线（提交 `c3b2762`）后，我们跨 `codex`（`gpt-6.1-terra medium`）与 `dsh`（`deepseek-v4.1-flash medium`）执行三路冻结试验：（1）`H1`（`32` 会话）逐片清算未版本化提交 `0709132` 的三片增量（`+178` 词），证实基线已全过且三片均在洁净对照制造显著税负或被 `H2` 支配，**全量撤回并收回 `178` 词余额**；（2）`H2`（`57` 会话 + 保留 `2` 次传输修复前中止记录）先在并发度 `1` 复现 `dsh` Flash `$ssot-doctor` `180.008s` 超时（`cold=5`、`385.2k` token），经两轮迭代落地相对正式 `v5.27`（`f9db0ec`）净减 **`-15` 词**的 `Bounded review (stop rule)` 与条件化 `memory-model.md`（入口 `3,561 / 3,600` 词、常驻 `+0 B`），将复现用例 `h2_repro_stale_en` 从 `3/3` 基线超时扭转为 **`137.9s` 通过（`cold=0`、`eff01 -40.2%`、`eff10 -65.5%`）**，`dsh` 通过率由 `5/7 → 6/7`、冷参考读由 **`27 → 2`（`-92.6%`）**、`eff01 -27.7%`、`eff10 -43.7%`，`codex` 保持 `7/7`、冷读 **`8 → 2`（`-75.0%`）**、`eff01 -20.5%`、`eff10 -28.0%`（诚实保留 20 节大文档 `h2_s3_real_bloat` 虽降冷读 `7 → 1` 与 `eff10 -31.1%` 仍触及 Flash `180s` 速度边界）；（3）`H3`（`65` 实录 / `66` 计划会话）在硬化评分器与新增残存例外保护用例 `R8` 上执行 `plain` / `f9db0ec` / `5.28` 平衡三臂验证，双宿主 `5.28` 语义 **`14/14`（100%）**全过，`R8` 未推翻例外 `100%` 存活至冷读者，`dsh` 冷读者 `eff01` 降 `-18.6%`，而 `dsh` `plain` 臂在 `R7` 隐式推翻上 `180s` 超时未能交接（[5.28 实证与清算报告](../docs/2026-12-01-doctor-bounded-stop-and-0709132-liquidation-v5.28.md)、[回执](../tests/benchmark/results/2026-12-01-doctor-stop-and-3arm-v5.28.json)）。
+- **Wave 1 高统计功效基准、12 班长周期衰减曲线与四档 Codex 能力尺度律（`v5.28`，全部 9 份底层 `report.json` 通过 `receipt_audit.py --strict --check` 零误差，证据层级：`live-model-paired-sandbox`）：** 修复 `plain` 臂 `init_git` 混杂与超时记账缺陷后，我们首次以 `n=5–8` 与自助法 95% 置信区间量出协议的真实边际经济学：（1）**小夹具冷读者税与质量换算**——`pitfall_reuse` R1–R8（`n=8`，187 阶段）原始通过率双臂 `45/64 (70.3%)`，保留原回执并做否定句语义复核后 `plain` `46/64 (71.9%, [59.9%, 81.4%])` 升至 `v5.28` **`54/64 (84.4%, [73.6%, 91.3%])`**，代价是写手 `eff01 +87.2%`（`[+73.7%, +101.7%]`，`p<0.0001`）、冷读者 `eff01 +23.4%`（`[+10.6%, +39.2%]`，`p=0.0009`，`R*=never_recovers`）；Parcel 144 预言机（`n=5`，23 对）`eff01 +42.3%`（`[+28.7%, +55.4%]`，`p=0.0001`），但洁净错字对照 `typo` 为 **`-15.3%`** 零加税；（2）**12 班长周期衰减曲线（`348` 班 + `87` 冷探针，零超时）**——格式 4 软件链（`n=5` 四臂）中 `append_only` 虽最省原始 token，却在第 8 班新旧规则碰撞时冷探针崩塌至 **`0.680`**（均分较 `plain` 显著跌 **`-6.7pp`**，`[-10.7pp, -2.7pp]`）；`v5.28` 较 `v5.13` 累计 `eff01` 降 **`-45.2%`**（`[-50.2%, -40.2%]`）、`eff10` 降 **`-49.2%`**（`[-50.8%, -47.8%]`）、终态温层缩 **`-29.5%`**，且累计无缓存 `eff10` 首次反超 `plain` **`-6.1%`**（`[-9.7%, -2.2%]`），`eff01` 额外税也从 `v5.13` 的 `+113.4%` 压至 **`+16.9%`**（小夹具 12 班内尚未达严格 `eff01` 拐点 `k*`）；格式 5 中文链（`n=3`）`v5.28` 较 `v5.13` 累计 `eff01 -30.8%`、`eff10 -36.3%`；（3）**四档 Codex 尺度律（核心 6 用例）**——`gpt-6.1-sol`（`44.4% → 66.7%`，`+22.3pp`）与更强的 `gpt-6.2-sol`（`72.2% → 88.9%`，**`+16.7pp`**）均需 SSOT 才能守住隐式推翻与安全预检，且三档写手 `eff01` 税稳定在 `+78%`–`+89%`，而 `gpt-6.2-astra` 遭遇上游 `429`/240s 限流（15/18 超时）如实披露；（4）**零词内联 Top-3 H2 膨胀地图**（`h2_s3_real_bloat`，`n=3`）在双宿主保持 `cold=0`，`dsh` Flash `eff01 -8.2%`（`[-15.0%, +4.1%]`，1/3 仍触及 180s 墙钟）、`codex` Terra `3/3` 通过（`eff01 -0.7%`）（[Wave 1 实证报告](../docs/2026-12-01-wave1-empirical-and-consumer-audit-v5.28.md)、[回执](../tests/benchmark/results/2026-12-01-wave1-empirical-v5.28.json)）。
+- **`v5.29` 奥卡姆因果蒸馏与双宿主毕业（分组消融 + Stage 3 双宿主 `112` 组配对 / `280+` 会话，证据层级：`live-model-paired-sandbox`）：** 基于生产审计与 13 片离线全绿切片（`S01`–`S13`）的分组因果消融，我们迁出冷分支 `commit-catchup.md`、将 `memory-model.md` §1+§3+§5 连续置顶、收敛 `context-spaces.md` 消除 4 处 F4/F5 静默漂移、就地内联一句话规则拔除 `128` 次 `memory-layout.md` 拖累（`G3` 写手 `eff01 -12.5%` vs `G2`），在常驻发现面与受管块 **`+0 B`** 前提下把 `SKILL.md` 入口压降 **`-17.8%`**（`3,561 → 2,928` 词）、热路径压降 **`-16.0%`**（`9,922 → 8,336` 词）、全仓 `skills/` `>1,000` 字符长行从 **`21 → 0`**。双宿主 Stage 3 冻结确认全部 **6 道认识论安全门 100% 零容忍通过**：`codex` Terra（`81` 组配对）上 `pitfall_reuse` R1–R8（`n=5`）从 `37/40 (92.5%)` 跃升至 **`40/40 (100.0%, [91.2%, 100.0%])`** 且 4 项成本指标齐降，4 域 SHA-256 密封未见留出集（`n=5`）零超时、安全门 100% 且冷读者 `eff01 -3.2%`，Parcel（`n=3`）`18/18` 平价（`+3.0%`, `p=0.6001`，印证往返主导律），总通过率 `64/81 → 65/81 (80.2%)`；`dsh` Flash（`31` 组配对）在 4 域密封未见留出集上写手 `eff01` 显著直降 **`-14.2%`**（`[-26.1%, -3.7%]`，`p=0.0391`），`paired_runner m1–m5` **`10/10`（100%）**，`h2_s3_real_bloat` **`2/2`（100%，`cold=0`、零超时）**，`pitfall_reuse` 将 `r7` 由 `0/2 → 2/2` 且四项成本齐降；补充 12 班 F4 长周期三臂对照（`n=3`，`108` 班 + `27` 探针零超时）显示 `v5.29` 与 `v5.28` 保持完全同等 `21/36` 班通过与 `0.933` 冷探针均分、终态温层再缩 **`-6.6%`**（`[-11.0%, -2.8%]`）、`eff01` 持平（`+2.3%`, `[-6.8%, +11.8%]`），并继续在无缓存总 `eff10` 上优于 `plain` **`-3.2%`**（`[-6.7%, -1.2%]`）（[Wave 2 与 `v5.29` 报告](../docs/2026-12-01-wave2-causal-ablation-tools-and-v5.29.md)、[回执](../tests/benchmark/results/2026-12-01-wave2-ablation-and-v5.29.json)）。
 
 ### 6.4 战役四：零模型 Token 的外围工程防线
 
@@ -325,14 +335,15 @@ SSOT-CONTEXT 最坚持的一条工程判断是：**凡是确定性脚本、安�
 | 工具 / 组件（常驻提示增量 `+0 B`） | 解决的真实瓶颈 | 量化实测收益与离线回归覆盖 | 证据出处 |
 |---|---|---|---|
 | **Git 提交前守卫**<br>[tools/ssot-precommit.sh](../tools/ssot-precommit.sh) | Stage 5 证实纯提示词挡不住 100% 收尾跳过；又绝不能用代码-文档同提交卡点拖慢日常开发 | 非 SSOT 提交中位 **`4.4 ms`** 毫秒级跳过（不启动 Python）；5,000 文件定向快照经 AST 白名单优化由 **`601.8 ms → 137.6 ms`（4.4× 提速）**；多 worktree 实证退出码 `1` 阻断 `INV-02` 篡改；Wave 1/4 加固软链防逃逸、macOS 便携路径与 Git 失败封闭；`31/31` 测试 | [`5.18`/`5.20` 变更记录](../CHANGELOG.md#520---2026-11-25)<br>[Batches 2–4](../docs/2026-11-27-external-research-batches2-4-v5.24.md) |
-| **只读检查器 RSI 加固**<br>[ssot-check.py](../skills/ssot-doctor/assets/scripts/ssot-check.py) | 消除 `UNCHECKED` 静默放行、`--since` 目标删除/改标题误标存量、gitignored 32 KB `AGENTS.override.md` 漏报、中文归档误报与畸形受管块静默跳过 | 全量性能提速 **`32%–50%`**、格式 5 外部路由刷屏 **`-70.3%`**、中文归档误报 **`74 → 0`**，统一畸形受管块诊断仍稳守 `101,077 / 102,400 B`；在 6 组 12 会话配对的 3 组区分度用例上，让真实 Agent 输入直降 **`-40.50%`**、`eff01` 降 **`-26.77%`**、工具降 **`-48.65%`**（检出 36.5 KB `AGENTS.override.md` 单例直降 **`-61.60%`**）；`193/193` 测试 | [RSI 加固与实证](../docs/2026-11-28-rsi-hardening-and-live-verification.md)<br>[回执](../tests/benchmark/results/2026-11-28-rsi-hardening-v5.24.json) |
+| **只读检查器 RSI 加固与瘦身解放**<br>[ssot-check.py](../skills/ssot-doctor/assets/scripts/ssot-check.py) | 消除 `UNCHECKED` 静默放行、`--since` 误标存量、32 KB 链漏报、中文归档误报、脚本预算仅余 `14 B` 撞墙与大文档膨胀逐段探测盲区 | 全量提速 **`32%–50%`**、格式 5 刷屏 **`-70.3%`**、中文归档误报 **`74 → 0`**；RSI 配对 3 组区分度用例降输入 **`-40.50%`** / `eff01 -26.77%`；Wave 0 在**瘦身 `-13,091 B`（`101,077 → 87,986 B`）**的同时新增默认内联 Top-3 H2 膨胀地图、`--sections`/`--json` 与有界 `--since HEAD`，将全套脚本余额由 `14 B` 解放至 **`13,105 B`**；`202/202` 测试 | [RSI 加固与实证](../docs/2026-11-28-rsi-hardening-and-live-verification.md)<br>[Wave 1 报告](../docs/2026-12-01-wave1-empirical-and-consumer-audit-v5.28.md#4-track-1d--zero-word-inline-top-3-h2-bloat-map-h2_s3_real_bloat-n3) |
+| **无损巨表分片、零 token 预勘测与不变量合并驱动**<br>[tools/ssot-shard.py](../tools/ssot-shard.py) · [tools/ssot-survey.py](../tools/ssot-survey.py) · [tools/ssot-merge-driver.py](../tools/ssot-merge-driver.py) | 解决 200+ 不变量巨仓冷启动/入口爆窗、建库前人工盘点隐藏技能与 Git 保护候选，以及多 worktree 并发修改 `SSOT/` 时的确定性合并 | `ssot-shard.py`（`9/9` 测试，Campaign C-Lite `n=3`）：220 条不变量巨仓入口 **`55,047 → 1,676 B`（`-96.96%`）**，仅 `~320 ms` / `0` token、`3/3` 无损证明与 `verify-compaction=True`、`ssot-check` 0 错 0 警，冷读者 100% 准确且 **`eff01 -40.3%`**（`[-46.2%, -34.0%]`，`eff10 -23.8%`）；F5 45 条不变量缩 **`-91.32%`** 且零丢临时窗口标记。`ssot-survey.py`（`6/6` 测试）`<100 ms` 输出受限只读勘测清单（小/中仓不强插 `ssot-bootstrap`，诚实边界见 §7.2）。`ssot-merge-driver.py`（`9/9` 测试）自动安全合入非重叠不变量、对同 ID 或 `confirmed` 冲突拒绝静默覆盖 | [Wave 2 与 `v5.29` 报告](../docs/2026-12-01-wave2-causal-ablation-tools-and-v5.29.md#3-campaign-c-lite--zero-token-tools-empirical-evaluation-gpt-61-terra-medium-n3)<br>[回执](../tests/benchmark/results/2026-12-01-wave2-ablation-and-v5.29.json) |
 | **显式反向链接只读工具**<br>[tools/ssot-backlinks.py](../tools/ssot-backlinks.py) | 改名或改规则前快速定位“哪些已授权文档显式链到了这个目标”，拒绝目录爬虫与黑盒向量索引 | 13 份文档实测精准返回 4 条显式链接（同等 `rg` 返 22 行含 18 条噪音）；一次统一解析 4 种相对路径写法并标明所在标题；`O_NONBLOCK`/`O_NOFOLLOW` 沙箱防逃逸并修复非法 CJK 路径退出码；`11/11` 测试 | [外部吸收路线图](../docs/2026-11-27-external-research-absorption-roadmap.md#2-batch-1-吸收产物toolsssot-backlinkspy)<br>[5.24 报告](../docs/2026-11-27-external-research-batches2-4-v5.24.md) |
 | **可选 Claude / Codex 钩子、安装器与闭式插件清单**<br>[ssot-claude-hook.sh](../tools/ssot-claude-hook.sh) · [ssot-codex-hook.sh](../tools/ssot-codex-hook.sh) · [install.sh](../install.sh) · [plugin.json](../plugin.json) | 补齐 Claude Code 与 Codex CLI `Stop` 零 token 守卫、9/9 受管块静默漂移、Monorepo 子目录安装盲区、macOS 便携性与第三方目录误覆盖 | 抽取共享检查核心 [`tools/ssot-hook-common.sh`](../tools/ssot-hook-common.sh)，修复被删入口放行与 `-z` 重命名解析（Claude 钩子 `15/15`）；`ssot-codex-hook.sh` 经 `codex-cli 0.172.0` 实机端到端验证（洁净 `{}` → 断链阻断 → 自动修复 `0 errors` → 二次干净退出，`7/7` 单测）；`install.sh` 覆盖 70+ 宿主、事务回滚与统一块校验（`211/211` E2E + `22/22` 恢复）；`plugin.json` 严格闭式字段类型校验 | [AIHOT 吸收报告](../docs/2026-11-29-aihot-full-history-absorption.md)<br>[5.28 报告](../docs/2026-12-01-doctor-bounded-stop-and-0709132-liquidation-v5.28.md) |
-| **离线脱敏审计与并行隔离标尺引擎**<br>[ssot-session-audit.py](../tools/ssot-session-audit.py) · [engine.py](../tests/benchmark/engine.py) · [receipt_audit.py](../tests/benchmark/receipt_audit.py) | 防止历史回执/评分器静默失真，并给生产会话审计提供零网络、可复现的只读脱敏入口 | `ssot-session-audit.py` 支持 Codex 与诚实边界 DSH 适配器、续接去重与金丝雀隐私脱敏（`4/4` 测试）；`engine.py` 实现跨配对并发、单元内顺序锁、三臂轮转、`429` 退避与熔断排空；`receipt_audit.py` 确定性核对回执与摘要并标注缺失阶段为 `unknown`（`tests/benchmark` `97/97` 测试） | [5.28 实证与清算报告](../docs/2026-12-01-doctor-bounded-stop-and-0709132-liquidation-v5.28.md)<br>[安装维护指南](../docs/2026-11-24-install-maintenance.md) |
+| **离线脱敏审计、统计标尺与 CI 回执完整性门禁**<br>[ssot-session-audit.py](../tools/ssot-session-audit.py) · [engine.py](../tests/benchmark/engine.py) · [stats.py](../tests/benchmark/stats.py) · [receipt_audit.py](../tests/benchmark/receipt_audit.py) | 防止历史回执/评分器静默失真，补齐统计置信区间与长周期/留出集评测，并给生产会话审计提供零网络只读脱敏入口 | `ssot-session-audit.py` 修复日期排序、跨块技能名扫描与 `dsh` 空值解析（`6/6` 测试）；`engine.py` 支持同用例并发、AIMD 退避、源码自冻结与 `--resume` 追加；`stats.py` 提供零依赖自助法 95% CI 与精确置换检验；`receipt_audit.py --check` 已接入 CI 永久门禁核验全部跟踪回执（`tests/benchmark` **`231/231`** 测试） | [5.28 实证与清算报告](../docs/2026-12-01-doctor-bounded-stop-and-0709132-liquidation-v5.28.md)<br>[Wave 1 实证报告](../docs/2026-12-01-wave1-empirical-and-consumer-audit-v5.28.md) |
 
 ## 7. 哪些最诱人的直觉被打脸撤回了
 
-如果只贴第 6 节的战果，这篇文章就会滑成一份报喜不报忧的宣传单。对一套反膨胀协议来说，真正决定它为什么还能保持在 `308.5 KiB` 以内的，不是合进去的那十几项优化，而是**我们顶住最强烈的工程直觉、凭实测数据亲手撤回的负结果（截至 `v5.26` 共 `15` 类，外加 `v5.28` 全量清算撤回的 `0709132` 三片增量）**。
+如果只贴第 6 节的战果，这篇文章就会滑成一份报喜不报忧的宣传单。对一套反膨胀协议来说，真正决定它为什么还能压到 **`286.7 KiB`** 以内的，不是合进去的那十几项优化，而是**我们顶住最强烈的工程直觉、凭实测数据亲手撤回或暂缓的负结果（截至 `v5.26` 共 `15` 类、`v5.28` 全量清算撤回 `0709132` 三片增量，外加 `v5.29` 因果消融与工具实测抓出的 `4` 项撤回、暂缓或部分证伪）**。
 
 ### 7.1 三堂最贵也最值钱的反直觉课
 
@@ -384,9 +395,11 @@ Stage 5 刚查出 211 条子 Agent 线程占去 `52.6%` 总输入且 `91.0%` 重
 
 在 `v5.28` 中，这一撤回纪律进一步清算了 `v5.27` 之后的未版本化提交 `0709132`（`+178` 词，含 `ssot-doctor/SKILL.md` `+19` 词的 Slice A 与 `decision-capture.md` `+48`/`+111` 词的 Slice B/C）：双宿主 `32` 会话拆片配对证实三片在基线均已 `4/4` 全过、零行为净增益，且 Slice A 令 `dsh` 洁净体检 `eff01 +20.1%` 并被 `H2` 全面支配、Slice B 令 `codex +19.8%` 且 `dsh` 单改 `+36.2%`、Slice C 令双宿主洁净拒绝对照齐涨（`codex +13.2%`、`dsh +17.8%`），最终三片全量撤回并收回 `178` 词热路径余额（[5.28 实证与清算报告](../docs/2026-12-01-doctor-bounded-stop-and-0709132-liquidation-v5.28.md)、[回执](../tests/benchmark/results/2026-12-01-doctor-stop-and-3arm-v5.28.json)）。
 
+在 `v5.29` 的 Wave 2 因果消融与零 token 工具配对实测中，我们又拦下并如实记录了四项反直觉发现（详见 [Wave 2 与 `v5.29` 报告](../docs/2026-12-01-wave2-causal-ablation-tools-and-v5.29.md)、[回执](../tests/benchmark/results/2026-12-01-wave2-ablation-and-v5.29.json)）：第一，**精准捕获承重条款（`S03` 过压初稿撤回）**——初稿把 `ssot-closeout/SKILL.md` 的 `"chronological dated entries (>=5 dated headings)"` 压短为 `">=5 chronological dated headings"` 并拆散 `"Edit and compact in place"` 后，双宿主 `m4_format5_chronological` 同步翻车（`dsh` Flash **`0/2`** 且 `cold_bytes=0`，Codex `G1`/`G4` `2/3`、`G2` `1/2`），而未含 `S03` 的 `G3` 全过；外科恢复原句并明示 `or dated bullets` 后，独立复验在双宿主立刻回到 **`dsh 3/3`、`codex 3/3`（`eff01 -7.0%`）**。第二，**受管块纯重构快出门禁（`S13` 证伪撤回）**——针对生产审计看到的 10 次无改动收尾，我们尝试在 `adapter-thin.md` 写入显式纯重构快出门禁，结果 `paired_runner` 写手 `eff01` 反增 **`+9.4%`**（`[-3.5%, +24.8%]`）、Parcel 仅 `-4.5%` 不显著（`p=0.4531`，错字对照 `typo` 反升 `+7.7%`），还会令全量下游仓库受管块失步，因此果断撤回。第三，**模板注释精简（`S12` 暂缓）**——虽把双语模板砍掉 `3.1–3.6 KB` 并在 `bootstrap` 呈方向性降本（`eff01 -17.4%`、`eff10 -20.6%`），但 `95% CI` 过宽（`[-58.4%, +24.5%]`）且 `links` 出现 `1/4` `300s` 超时，暂不并入 `v5.29`。第四，**[`tools/ssot-survey.py`](../tools/ssot-survey.py) 小/中仓建库降本 `≥50%` 主张被部分证伪**——Campaign C-Lite 配对实测中，它在 `shift` 上确实把墙钟砍半（`184.3s → 79.6s`，`-56.8%`、`eff10 -18.9%`），但在 `links`（`eff01 +113.9%`，虽消除超时并把完整率从 `2/3` 抬至 `3/3`）和 18 文件 `mega_multi_module`（`eff01 +48.4%`）上，因为未修改的 `ssot-bootstrap` 在读完 `survey.json` 后仍重扫源码并顺着清单做更深子 Agent 挖掘，反增了 token 消耗；因此只保留为零 token 独立预勘测 CLI（`+0 B` 提示税），绝不强行写进 `ssot-bootstrap/SKILL.md`。
+
 ## 8. 对照外部前沿研究、诚实边界与未完之问
 
-走完自己从 `v2` 到 `v5.28` 的实证全程，再回头看 2025 至 2026 年 11 月下旬公开的 90 余篇前沿论文、17 个高活跃开源仓库和 5,080 条 AIHOT 历史归档（完整语料分流见[外部吸收路线图](../docs/2026-11-27-external-research-absorption-roadmap.md)与[AIHOT 全历史报告](../docs/2026-11-29-aihot-full-history-absorption.md)），会发现一条令人踏实的交叉印证：**我们亲手踩穿并量出来的四类规律，恰好与同行在独立实验里撞上的四堵墙严丝合缝。**
+走完自己从 `v2` 到 `v5.29` 的实证全程，再回头看 2025 至 2026 年 11 月下旬公开的 90 余篇前沿论文、17 个高活跃开源仓库和 5,080 条 AIHOT 历史归档（完整语料分流见[外部吸收路线图](../docs/2026-11-27-external-research-absorption-roadmap.md)与[AIHOT 全历史报告](../docs/2026-11-29-aihot-full-history-absorption.md)），会发现一条令人踏实的交叉印证：**我们亲手踩穿并量出来的四类规律，恰好与同行在独立实验里撞上的四堵墙严丝合缝。**
 
 ### 8.1 与外部前沿研究的四组双向印证
 
@@ -397,12 +410,12 @@ Stage 5 刚查出 211 条子 Agent 线程占去 `52.6%` 总输入且 `91.0%` 重
 
 ### 8.2 必须留在台面上的四条诚实边界
 
-把截至 `v5.28` 的全部证据摊平之后，能站稳的结论很具体，**还没证完的缺口也同样具体**：
+把截至 `v5.29` 的全部证据摊平之后，能站稳的结论很具体，**还没证完的缺口也同样具体**：
 
-- **真实消费空间的跨周端到端净收益尚未收口。** 表 10–12 与 `v5.27`–`v5.28` 的绝大多数降本比例来自受控沙箱夹具上的单模型（`gpt-6.1-terra`）与 `5.25`–`5.28` 跨模型双宿主配对；三批真实消费会话观测（`386` Codex/Claude Code、`644` Antigravity、`45` 格式 5 空间 B，后两批是否重叠未交叉去重）证明了旧痛点规模与 `ssot-check.py` 的 `20` 次真实防篡改拦截，但尚未完成全部活跃消费空间同步 `5.27`/`5.28` 指令块、迁入 `5.17` 分片后的跨周自然会话复测——尤其同步升级后的自然会话表现、真实美元账单（`billed_usd`）与人工审阅分钟数（`human_review_minutes`）仍为诚实未知。
-- **跨宿主与跨模型配对覆盖已扩至三模型双宿主，但仍不均衡。** `5.16`–`5.24` 的主矩阵几乎全跑在 Codex CLI 上；`5.25`–`5.28` 虽已借 [paired_runner.py](../tests/benchmark/paired_runner.py) 与 [engine.py](../tests/benchmark/engine.py) 扩展至 `dsh`（`deepseek-v4.1-flash`）与 `codex`（`gpt-6.1-terra`、`gpt-6.1-sol`）三模型，但 **Claude Code** 与原文〔20〕所测的 **Gemini 3.8 Flash / Pro** 尚未补齐同类冻结配对。不同宿主在前缀缓存折扣、工具截断阈值和批处理习惯上差异显著，不能直接把三模型沙箱结果外推到所有宿主。
-- **纯提示词路径存在天然天花板，轻模型在大膨胀文档体检上仍有推理耗时边界。** Stage 5 实测观察到重度改代码会话跳过收尾，因此对硬门禁有要求的仓库应搭配零 token 的 [tools/ssot-precommit.sh](../tools/ssot-precommit.sh)、可选 [tools/ssot-claude-hook.sh](../tools/ssot-claude-hook.sh) 或原生 [tools/ssot-codex-hook.sh](../tools/ssot-codex-hook.sh)；`v5.28` 有界停步已将常规 `$ssot-doctor` 复现超时用例 `h2_repro_stale_en` 从 `3/3` 基线 `180s` 超时扭转为 `137.9s` 通过（`cold=0`），但 20 节大型膨胀文档（`h2_s3_real_bloat`）即使压到仅 `1` 份触发参考仍触及 Flash 的 `180s` 速度上限，而宿主压缩抹平角色元数据〔13〕与真正的文件访问隔离同样只能依赖宿主运行时能力。
-- **重型检索、后台守护、离线提案与分支记忆继续受显式重开条件门控。** 独立词法索引器、路径代码提及扫描（`--include-mentions`）、常驻宿主 `SessionStart` 钩子、可选外部漂移日志适配器或分支级记忆 VCS 全部保持暂缓——**直到真实消费现场明确撞上预声明的重开条件**（例如同步最新指令块后连续两次授权查询在路由与有界搜索后仍漏掉既有 owner，或 Gemini 3.8 实测复现静默吞冲突），才启动下一轮配对实验。
+- **真实消费空间的跨周端到端净收益与小夹具 `eff01` 拐点仍需区分尺度。** `v5.14`–`v5.29` 的配对降本来自隔离沙箱，虽在 12 班 F4 长链上已以无缓存总成本 `eff10` 反超普通文档（`-6.1%`）并在 220 条不变量巨仓分片后让冷读者 `eff01` 直降 **`-40.3%`**，但在仅 1–4 KB 的小型夹具上 12 班内仍未达到严格 `eff01` 盈亏拐点 `k*`（`v5.28` 仍比 `plain` 高 `+16.9%`）。四批真实消费会话观测（`386`、`644`、`45` 与最新水位线 `1,867` 条）累计捕获 `41` 次真实 `confirmed_invariant_guard` 防篡改拦截，但活跃消费空间全量同步 `v5.29` 指令块与安装 `.dsh/skills/` 后的跨周自然会话复测、真实美元账单（`billed_usd`）与人工审阅分钟数（`human_review_minutes`）仍为诚实未知。
+- **跨模型覆盖已扩至四款未限流模型与双宿主，但仍有两类空白。** 截至 `v5.29` 已在 `codex`（`gpt-6.1-terra`、`gpt-6.1-sol`、`gpt-6.2-sol`）与 `dsh`（`deepseek-v4.1-flash`）完成冻结配对与尺度律验证；但更高档 `gpt-6.2-astra` 在本窗口遭遇上游 `429`/240s 限流（15/18 超时，未外推），而 **Claude Code** 与原文〔20〕所测的 **Gemini 3.8 Flash / Pro** 仍未补齐同类冻结配对，不能把 Codex / `dsh` 沙箱结果直接外推至所有宿主。
+- **纯提示词路径存在天然天花板，轻模型墙钟与宿主压缩边界仍在。** Stage 5 与水位线复审均证实重度改代码会话仍可能跳过收尾或忽略旧块，硬门禁仓库应搭配零 token 的 [tools/ssot-precommit.sh](../tools/ssot-precommit.sh)、[tools/ssot-claude-hook.sh](../tools/ssot-claude-hook.sh)、[tools/ssot-codex-hook.sh](../tools/ssot-codex-hook.sh) 与 [tools/ssot-merge-driver.py](../tools/ssot-merge-driver.py)；虽然 `v5.29` 在 `h2_s3_real_bloat` 上让 Flash 取得 `2/2`（`cold=0`、零超时），但在 Wave 1 `n=3` 复测中仍观察到 `1/3` 轻模型样本触及 `180s` 墙钟边界，而宿主压缩抹平角色元数据〔13〕与真正的文件访问隔离同样只能依赖宿主运行时能力。
+- **重型检索、后台守护、模板精简与建库预勘测强绑定继续受显式重开条件门控。** 模板注释精简 `S12`、将 [`tools/ssot-survey.py`](../tools/ssot-survey.py) 写入 `ssot-bootstrap/SKILL.md`（仅在百文件级大仓实测证明其替代而非重复挖掘时重开）、独立词法索引器、路径代码提及扫描（`--include-mentions`）、常驻宿主 `SessionStart` 钩子或分支级记忆 VCS 全部保持暂缓——**直到真实消费现场明确撞上预声明的重开条件**，才启动下一轮配对实验。
 
 回到开篇那张第 40 批自提费收费表：一套长期上下文机制值得存在的唯一理由，不是它写出了多少工整的台账，而是当人拍板了一条规矩、又转身去忙别的事时，下一位完全陌生的协作者能用尽量低的摩擦找对真值、守住边界、不把临时特例当成铁律，也绝不为早已过时的历史多付一份日常税。哪些证据改写了我们的设计、哪些直觉在下一轮试验里被证伪，本文会随着 `SSOT-CONTEXT` 的每一次真实演进继续如实写下去。
 

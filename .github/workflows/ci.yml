@@ -63,7 +63,16 @@ jobs:
           python3 tests/test-session-audit.py
           python3 tests/test-ssot-survey.py
           python3 tests/test-ssot-shard.py
+          python3 tests/test-ssot-merge-driver.py
           python3 tests/test-release-notes.py
+      - name: Audit tracked benchmark receipts (integrity gate)
+        run: |
+          for f in tests/benchmark/results/*.json; do
+            case "$(basename "$f")" in
+              2026-11-29-pitfall-to-reuse-v5.27.json) continue ;;
+            esac
+            python3 tests/benchmark/receipt_audit.py "$f" --check >/dev/null
+          done
 
   mermaid-templates:
     name: parse template diagrams

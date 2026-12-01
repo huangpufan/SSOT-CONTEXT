@@ -71,6 +71,19 @@ Frozen candidate `v529_rc1` was evaluated unchanged across **both hosts** (`81` 
 
 **Verdict**: Both hosts satisfy graduation gates → **`v5.29` released on `main`**.
 
+### Supplementary 12-Shift F4 Long-Horizon Confirmation (`plain` vs `v5.28` vs `v5.29`, `n=3`, `108` shifts + `27` probes, `0` timeouts)
+
+Archived raw evidence: `research/archives/2026-12-01-wave2-lh-v5.29.tar.gz` (SHA-256 `591a588e51eff9b4cb20e137188d4cdfc85f49289993e2abdc3c916d1bcd5cdc`, local gitignored).
+
+| Arm | Shift Passes | Mean Writer Acc | Cold Probes `(k=4, 8, 12)` | Warm Bytes `@12` | Cum `eff01 @12` | Cum `eff10 @12` |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| `plain` | `20/36` | `0.849` | `(1.000, 0.800, 1.000)` (`0.933`) | `2,789 B` | `231,838` | `1,175,172` |
+| `v5.28` | `21/36` | `0.858` | `(1.000, 0.800, 1.000)` (`0.933`) | `4,669 B` | `250,923` | `1,067,883` |
+| **`v5.29`** | **`21/36`** | **`0.858`** | **`(1.000, 0.800, 1.000)` (`0.933`)** | **`4,362 B`** | `256,573` | **`1,137,776`** |
+
+- **`v5.29` vs `v5.28`**: identical `21/36` shift passes, `0.858` writer accuracy, and `0.933` cold probe accuracy; **`-6.6%` leaner final warm bytes** (`[-11.0%, -2.8%]`), `eff01` parity (`+2.3%`, `[-6.8%, +11.8%]`), `eff10 +6.5%` (`[+0.7%, +11.9%]`).
+- **`v5.29` vs `plain`**: continues beating `plain` on uncached total **`eff10 -3.2%`** (`[-6.7%, -1.2%]`) and shift passes (`21/36` vs `20/36`), with `eff01 +10.7%` (`[+5.9%, +15.3%]`, `k* = null` within 12 shifts on small 1–4 KB fixtures).
+
 ---
 
 ## 3. Campaign C-Lite — Zero-Token Tools Empirical Evaluation (`gpt-6.1-terra medium`, `n=3`)
