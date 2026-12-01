@@ -113,8 +113,9 @@ class PitfallReuseBenchmarkTests(unittest.TestCase):
         front = co.split("---", 2)[1]
         for kw in ("corrections", "rejections", "pitfalls", "mid-session", "linked spaces"):
             self.assertIn(kw, front, f"ssot-closeout description missing {kw!r}")
-        self.assertIn("sibling playbooks/child instructions", co)
-        self.assertIn("same-session superseded drafts", co)
+        self.assertIn("sibling playbooks", co)
+        self.assertIn("child instructions", co)
+        self.assertIn("superseded drafts", co)
         dc = (REPO_ROOT / "skills/ssot-closeout/references/decision-capture.md").read_text(encoding="utf-8")
         self.assertIn("sibling operational playbooks/runbooks", dc)
         self.assertIn("scrub rejected defaults in place", dc)

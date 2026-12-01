@@ -163,6 +163,8 @@ Everything under [`tools/`](./tools/) lives outside `skills/`, adding **zero byt
 | [`tools/ssot-codex-hook.sh`](./tools/ssot-codex-hook.sh) | Zero-token Codex CLI `Stop` hook returning JSON block diagnostics on mechanical errors with built-in loop prevention. | [Codex CLI hook setup](./docs/2026-11-24-install-maintenance.md#optional-zero-token-codex-cli-stop-hook) |
 | [`tools/ssot-session-audit.py`](./tools/ssot-session-audit.py) | Offline, read-only, privacy-redacted aggregate audit of explicitly supplied Codex/DSH session logs. | [Session audit usage](./docs/2026-11-24-install-maintenance.md#optional-offline-redacted-session-audit-cli) |
 | [`tools/ssot-backlinks.py`](./tools/ssot-backlinks.py) | Deterministic working-tree reverse-link lookup across explicitly authorized Markdown files before moving or revising an owner. | Run `python3 tools/ssot-backlinks.py --help` |
+| [`tools/ssot-search.py`](./tools/ssot-search.py) | Zero-token, `O_NOFOLLOW`-confined bilingual (EN/CJK) structural BM25 search over active SSOT/owner docs (skips cold tiers by default, surfaces 1-hop neighbor links, zero background index). | Run `python3 tools/ssot-search.py --help` |
+| [`tools/ssot-drift-scan.py`](./tools/ssot-drift-scan.py) | Zero-token read-only drift digest across linked code changes, `fix:`/`revert:` candidate protections, stale hidden `.*/skills/`, and bloated warm H2 sections. | Run `python3 tools/ssot-drift-scan.py --help` |
 | [`tools/ssot-survey.py`](./tools/ssot-survey.py) | Zero-token, confined read-only repository inventory (documents, headings, CI commands, hidden `.*/skills/`, Codex 32 KB chains, and Git fix/revert candidates). | Run `python3 tools/ssot-survey.py --help` |
 | [`tools/ssot-shard.py`](./tools/ssot-shard.py) | Zero-token lossless invariant register sharding (`--by-prefix` / `--by-topic` / `--by-owner`), reverse-link updates, and `verify-compaction`. | Run `python3 tools/ssot-shard.py --help` |
 | [`tools/ssot-merge-driver.py`](./tools/ssot-merge-driver.py) | Zero-token deterministic Git 3-way merge driver for disjoint parallel edits to SSOT invariant tables, task routes, and map bullets (fails closed on conflicts). | Run `python3 tools/ssot-merge-driver.py --print-config` |
@@ -194,6 +196,9 @@ After updating skills (or pulling a symlinked checkout), check and refresh your 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --check-block AGENTS.md
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --sync-block AGENTS.md
+# Or audit / batch-sync all managed instruction files in the repository:
+curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --check-all
+curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --sync-all
 ```
 
 Updating preserves symlinked installs, never rewrites your context documents, and never forces format-4 repositories to convert to format 5. Uninstalling removes only the skill bundle and preserves generated `SSOT/` docs and unrelated skills. See the [maintenance guide](./INSTALL.md#update-or-remove-an-existing-installation) for multi-agent flags, local checkouts, [interrupted-install recovery](./INSTALL.md#failed-or-interrupted-replacement), [2.x / 3.x migration](./INSTALL.md#upgrading-from-2x-or-3x-to-40), and [rename compatibility](./INSTALL.md#project-rename-compatibility) (from the former name `SSOT-SKILL`).

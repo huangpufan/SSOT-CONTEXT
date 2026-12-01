@@ -163,6 +163,8 @@ SSOT-CONTEXT 支持两种模式：
 | [`tools/ssot-codex-hook.sh`](./tools/ssot-codex-hook.sh) | 零 token Codex CLI `Stop` 钩子，遇机械错误以 JSON 阻断回传诊断并自带防死循环守卫。 | [Codex CLI 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-codex-cli-stop-hook) |
 | [`tools/ssot-session-audit.py`](./tools/ssot-session-audit.py) | 离线、只读、隐私脱敏聚合审计显式传入的 Codex / DSH 会话日志，不接触默认主目录或网络。 | [会话审计用法](./docs/2026-11-24-install-maintenance.md#optional-offline-redacted-session-audit-cli) |
 | [`tools/ssot-backlinks.py`](./tools/ssot-backlinks.py) | 移动或修订文档前，在显式授权的 Markdown 源文件范围内做确定性工作树反向链接查询。 | 运行 `python3 tools/ssot-backlinks.py --help` |
+| [`tools/ssot-search.py`](./tools/ssot-search.py) | 零 token、`O_NOFOLLOW` 沙箱化的中英结构化 BM25 检索器（默认跳过冷归档、自动附带 1 跳关联链接、零后台索引开销，适合百文件级大仓）。 | 运行 `python3 tools/ssot-search.py --help` |
+| [`tools/ssot-drift-scan.py`](./tools/ssot-drift-scan.py) | 零 token 只读漂移摘要器，一次扫描代码联动变更、`fix:`/`revert:` 保护候选、过时隐藏 `.*/skills/` 与膨胀温层二级标题。 | 运行 `python3 tools/ssot-drift-scan.py --help` |
 | [`tools/ssot-survey.py`](./tools/ssot-survey.py) | 零 token 受限只读仓库勘测器（一次汇总文档与标题树、CI 命令、隐藏 `.*/skills/`、Codex 32 KB 链与 Git fix/revert 保护候选）。 | 运行 `python3 tools/ssot-survey.py --help` |
 | [`tools/ssot-shard.py`](./tools/ssot-shard.py) | 零 token 无损不变量分片器（支持 `--by-prefix` / `--by-topic` / `--by-owner`）、跨文档反链更新与 `verify-compaction` 校验。 | 运行 `python3 tools/ssot-shard.py --help` |
 | [`tools/ssot-merge-driver.py`](./tools/ssot-merge-driver.py) | 零 token 确定性 Git 三方合并驱动，自动合并并行分支对不变量表、任务路由表与地图列表的互斥新增（遇冲突失败封闭）。 | 运行 `python3 tools/ssot-merge-driver.py --print-config` |
@@ -194,6 +196,9 @@ curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/instal
 ```bash
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --check-block AGENTS.md
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --sync-block AGENTS.md
+# 或一次扫描 / 批量同步仓库内全部受管指令文件：
+curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --check-all
+curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --sync-all
 ```
 
 更新会保留软链接安装，绝不改写你的 context 文档，也不强制 format 4 仓库转为 format 5。卸载只移除 Skill 包，保留已生成的 `SSOT/` 文档与无关 Skill。参阅[维护指南](./INSTALL.md#update-or-remove-an-existing-installation)了解多 Agent 参数、本地源码仓命令、[中断恢复](./INSTALL.md#failed-or-interrupted-replacement)、[2.x / 3.x 迁移](./INSTALL.md#upgrading-from-2x-or-3x-to-40)与[更名兼容](./INSTALL.md#project-rename-compatibility)（原名 `SSOT-SKILL`）。
