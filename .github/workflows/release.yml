@@ -1,0 +1,63 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate version and extract release notes
+        run: python3 tools/release-notes.py "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_OUTPUT"
+        id: notes
+      - name: Create missing tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.notes.outputs.version }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          # Treat only 404 as absence; authentication and network errors must fail.
+          get_status() {
+            curl -sS -o "$RUNNER_TEMP/release-response.json" -w '%{http_code}' \
+              -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/$REPO/$1"
+          }
+          main_status="$(get_status "commits/main")"
+          if [ "$main_status" != 200 ]; then echo "Main lookup failed: HTTP $main_status"; exit 1; fi
+          main_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$RUNNER_TEMP/release-response.json")"
+          if [ "$main_sha" != "$SHA" ]; then echo "A newer main commit exists; skip this run."; exit 0; fi
+          tag_status="$(get_status "git/ref/tags/$tag")"
+          case "$tag_status" in 200|404) ;; *) echo "Tag lookup failed: HTTP $tag_status"; exit 1;; esac
+          if [ "$tag_status" = 200 ]; then
+            tag_sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["object"]["sha"] if d["object"]["type"] == "commit" else "annotated")' "$RUNNER_TEMP/release-response.json")"
+          fi
+          release_status="$(get_status "releases/tags/$tag")"
+          case "$release_status" in 200|404) ;; *) echo "Release lookup failed: HTTP $release_status"; exit 1;; esac
+          if [ "$tag_status" = 200 ] && [ "$release_status" = 200 ]; then
+            echo "$tag and its release already exist; nothing to do."
+            exit 0
+          fi
+          if [ "$release_status" = 200 ]; then
+            echo "Release exists without its tag; inspect manually."; exit 1
+          fi
+          if [ "$tag_status" = 200 ] && [ "$tag_sha" != "$SHA" ]; then
+            echo "Existing tag does not point to this commit; inspect manually."; exit 1
+          fi
+          if [ "$tag_status" = 404 ]; then
+            gh api --method POST "repos/$REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SHA" > /dev/null
+          fi
+          gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md"

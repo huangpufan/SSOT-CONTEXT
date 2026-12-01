@@ -23,7 +23,7 @@ Long-lived agent context usually fails in predictable, opposite ways. SSOT-CONTE
 | Growing `AGENTS.md` / `CLAUDE.md` | Every lesson appends another rule; nobody knows what is safe to delete, so prompt cost inflates on every turn. | One small entry routes each task to its topic owner; superseded history moves to cold archives skipped on routine reads. |
 | Auto-summary / vector memory | Compaction flattens temporary caveats and proposals into confident facts and drops who approved what. | Facts, hypotheses, open questions, scoped preferences, and confirmed rules stay separate with explicit sources. |
 | Heavy doc governance | Status ledgers and completeness checklists become paperwork nobody keeps current (our own v2 proved this). | Only the entry file is required; existing docs stay owners; machines check structure while people own truth. |
-| Prompt-only rules | Agents sometimes skip end-of-turn checks or quietly overwrite an earlier decision under task pressure. | Confirmed invariants are mechanically guarded by [`ssot-check.py`](./skills/ssot-doctor/assets/scripts/ssot-check.py) and optional zero-token Git/Claude hooks. |
+| Prompt-only rules | Agents sometimes skip end-of-turn checks or quietly overwrite an earlier decision under task pressure. | Confirmed invariants are mechanically guarded by [`ssot-check.py`](./skills/ssot-doctor/assets/scripts/ssot-check.py) and optional zero-token Git/Claude/Codex hooks. |
 
 Every protocol change is gated by CI context budgets and paired trials against ordinary maintained docs — ideas that cost more than they earn are withdrawn rather than stacked (see [DESIGN.md](./DESIGN.md) and the [living technical paper](./paper/LIVING-PAPER.md)).
 

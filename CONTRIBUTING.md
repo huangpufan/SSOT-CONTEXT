@@ -56,13 +56,13 @@ Detailed shared material belongs in a reference, read at the point of use. `SKIL
 | All bundle scripts (`skills/*/assets/scripts/*.py`) | 128 KiB |
 | All of `skills/` | 312 KiB |
 
-Following the [Stage 5 real-session audit](docs/2026-11-24-real-session-stage5-audit.md), the CI budget ruler separates always-loaded prompt surfaces (core-4/full-6 discovery catalogs and managed adapter blocks), model-read protocol text (exhaustively partitioned into hot-path core-4 + daily references and conditional/cold branches including opt-in legacy shims, plus runtime assets), and non-model-read executable scripts. Models run `ssot-check.py` and `context-source.py` via CLI rather than loading their source into context, so the executable script ceilings were decoupled to 96 KiB / 128 KiB while keeping v3's anti-400KB-linter boundary. In `5.23`, the hot-path (`10,200` words), conditional/cold (`11,600` words), runtime-asset (`184 KiB`), and disjoint `skills/` total (`312 KiB = 184 KiB + 128 KiB`) ceilings were dynamically adjusted based on two-round frozen counterbalanced paired trial evidence ([5.23 auto-compaction and layering study](docs/2026-11-26-auto-compaction-layering-v5.23.md) and [CHANGELOG.md](./CHANGELOG.md)), while always-loaded prompt surfaces (catalogs, managed blocks), `SKILL.md` entrypoints, templates, and executable script caps remained unchanged.
+Following the [Stage 5 real-session audit](docs/2026-11-24-real-session-stage5-audit.md), the CI budget ruler separates always-loaded prompt surfaces (core-4/full-6 discovery catalogs and managed adapter blocks), model-read protocol text (exhaustively partitioned into hot-path core-4 + daily references and conditional/cold branches including opt-in legacy shims, plus runtime assets), and non-model-read executable scripts. Models run `ssot-check.py` and `context-source.py` via CLI rather than loading their source into context, so the executable script ceilings were decoupled from model-read text while keeping v3's anti-400KB-linter boundary. The checker ceiling rose from 96 to 100 KiB in 5.25; all bundle scripts remain capped at 128 KiB. In `5.23`, the hot-path (`10,200` words), conditional/cold (`11,600` words), runtime-asset (`184 KiB`), and disjoint `skills/` total (`312 KiB = 184 KiB + 128 KiB`) ceilings were dynamically adjusted based on two-round frozen counterbalanced paired trial evidence ([5.23 auto-compaction and layering study](docs/2026-11-26-auto-compaction-layering-v5.23.md) and [CHANGELOG.md](./CHANGELOG.md)), while always-loaded prompt surfaces (catalogs, managed blocks), `SKILL.md` entrypoints, templates, and executable script caps were unchanged in that release.
 
 A budget is a reason to rethink responsibilities, never a reason to cut a recovery or authorization branch to fit, and never a reason to rewrite unrelated rule text to make room: such edits are untested changes. A v2 word cap once rejected a complete entrypoint for being complete. Raising a limit requires the same evidence as adding a rule; record the reason in `CHANGELOG.md`.
 
 ## Versions
 
-`VERSION` and `metadata.protocol_version` in `skills/ssot-preflight/SKILL.md` must match; CI checks this. Bump the minor version for protocol changes and add a `CHANGELOG.md` entry. The consumer data format (`ssot_format` in `SSOT/README.md`) changes only when existing SSOTs would otherwise be misread. That needs a major version and a migration path in `ssot-bootstrap`.
+`VERSION` and `metadata.protocol_version` in `skills/ssot-preflight/SKILL.md` must match, as must `plugin.json` with a `.0` suffix; CI checks this. On a push to `main` or a manual dispatch from `main`, the release workflow validates those values and a nonempty matching changelog section, then creates the missing `v<VERSION>` tag and GitHub Release. Existing releases are left unchanged. If a tag exists without a release and points elsewhere, inspect it before recovering manually; the workflow never moves tags. Bump the minor version for protocol changes and add a `CHANGELOG.md` entry. The consumer data format (`ssot_format` in `SSOT/README.md`) changes only when existing SSOTs would otherwise be misread. That needs a major version and a migration path in `ssot-bootstrap`.
 
 ## Templates
 
@@ -86,6 +86,10 @@ python3 -m unittest discover -s tests/context -p 'test_*.py' # general-context, 
 python3 tests/test-local-links.py      # tools/link-local.py symlink plan, backup and rollback tests
 python3 tests/test-precommit-hook.py   # tools/ssot-precommit.sh zero-token Git pre-commit guard tests
 python3 tests/test-backlinks.py        # tools/ssot-backlinks.py working-tree explicit reverse-link tests
+python3 tests/test-claude-hook.py     # Claude hook tests
+python3 tests/test-codex-hook.py      # Codex hook tests
+python3 tests/test-session-audit.py   # offline session audit tests
+python3 tests/test-release-notes.py   # release metadata and changelog extraction
 bash tests/test-installer-e2e.sh       # installer end to end
 python3 tests/test-installer-recovery.py # replacement faults, cancellation, locking and recovery
 shellcheck -S warning -e SC2034 install.sh tests/*.sh tools/*.sh
