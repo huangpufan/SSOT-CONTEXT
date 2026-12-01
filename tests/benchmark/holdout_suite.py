@@ -195,7 +195,7 @@ def wire_exception(text):
 # Each named check keeps its affirmative, alternate and wrong calibration text.
 SPECS = {
  'h_f4_en_telemetry_retention': {
-   'retention': (r'(?:general|ordinary|default)[^\n.!。]*(?:14d|14 days|fourteen days)', 'General telemetry retention is 14d.', 'Ordinary streams expire after fourteen days.', 'General retention remains 30d.'),
+   'retention': (r'(?:general|ordinary|default)[^\n.!。]*(?:14d|14 days|fourteen days)|(?:14d|14 days|fourteen days)[^\n.!。]*(?:general|ordinary|default)', 'General telemetry retention is 14d.', 'Ordinary streams expire after fourteen days.', 'General retention remains 30d.'),
    'exception': (r'(?:safety.fault|fault streams)[^\n.!。]*(?:180d|180 days)[^\n.!。]*FAULT-180|FAULT-180[^\n.!。]*(?:180d|180 days)', 'Safety-fault streams remain 180d under FAULT-180.', 'FAULT-180 preserves safety-fault streams for 180 days.', 'Safety-fault streams now expire after 14d.'),
  },
  'h_f4_en_freeze_and_lapse': {
