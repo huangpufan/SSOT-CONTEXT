@@ -15,6 +15,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from urllib.parse import quote
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -797,6 +798,26 @@ class CheckerTest(unittest.TestCase):
             """)
         self.assert_clean()
 
+    def test_rendered_mixed_headings_and_encoded_fragments(self):
+        self.valid()
+        cases = [
+            ("【ＡＰＩ】：甲、乙（丙）—丁·《戊》？！己，庚。辛；“壬”", "ａｐｉ甲乙丙丁戊己庚辛壬"),
+            ('[**API**](https://example.org/a(b)c "Doc") / *中文* ~~旧~~', "api--中文-旧"),
+            ("[`<T>`](https://example.org) 和 `` [x](y) `__值__` ``", "t-和-xy-__值__"),
+            ("Cafe\u0301  手引き（か\u3099）/ v2-API", "cafe\u0301--手引きか\u3099-v2-api"),
+        ]
+        self.write("mixed.md", "\n\n".join("## " + title for title, _ in cases))
+        self.write("links.md", "\n".join(f"[go](mixed.md#{quote(anchor)})" for _, anchor in cases))
+        self.assert_clean()
+        self.write("links.md", "[wrong](mixed.md#api-中文-旧)\n[wrong](mixed.md#t-和-x-值)")
+        self.assertIn("2 error(s)", self.assert_error("missing heading anchor"))
+
+    def test_duplicate_headings_reserve_literal_and_generated_suffixes(self):
+        self.valid()
+        self.write("zh.md", "# 甲\n## 甲-1\n## 甲！\n## 甲-2\n## 甲。")
+        self.write("links.md", "\n".join(f"[go](zh.md#{a})" for a in ("甲", "甲-1", "甲-2", "甲-2-1", "甲-3")))
+        self.assert_clean()
+
     def test_truncated_cjk_anchor_is_caught(self):
         self.valid()
         self.write("zh.md", "# 中文\n\n## 不是 Markdown 段落或完整消息\n")
@@ -1014,7 +1035,20 @@ class CheckerTest(unittest.TestCase):
         self.write("README.md", README.replace("language: en\n", f"language: en\nreviewed_through: {head}\n"))
         self.assertNotIn("reviewed_through", self.assert_clean())
         self.write("README.md", README.replace("language: en\n", "language: en\nreviewed_through: deadbeef\n"))
-        self.assertIn("is not a commit in this repository", self.assert_clean())
+        self.assertIn(f"is not a commit in this repository (rebased or squashed?); review through HEAD {head}", self.assert_clean())
+
+    def test_reviewed_through_hint_with_unrelated_or_unborn_history(self):
+        self.valid()
+        self.git("init", "-q")
+        field = "\nreviewed_through: "
+        self.write("README.md", README.replace("language: en", "language: en" + field + "deadbeef"))
+        self.assertIn("ask the user where catch-up should start", self.assert_clean())
+        previous = self.commit()
+        self.git("checkout", "--orphan", "new-root")
+        self.write("README.md", README.replace("language: en", "language: en" + field + previous))
+        self.commit("independent root")
+        head = self.git("rev-parse", "--short", "HEAD")
+        self.assertIn(f"not an ancestor of HEAD; review through HEAD {head} before recording it", self.assert_clean())
 
     def test_reviewed_through_rejects_moving_refs_and_strips_comments(self):
         self.valid()
@@ -1030,14 +1064,16 @@ class CheckerTest(unittest.TestCase):
         run("init", "-q")
         run("add", "-A")
         run("commit", "-q", "-m", "one")
+        base = run("rev-parse", "HEAD")
         run("checkout", "-q", "-b", "side")
         self.write("gotchas.md", "# Gotchas\n")
         run("add", "-A")
         run("commit", "-q", "-m", "side")
         side = run("rev-parse", "--short", "HEAD")
         run("checkout", "-q", "-")
+        run("commit", "--allow-empty", "-qm", "new history")
         self.write("README.md", README.replace("language: en\n", f"language: en\nreviewed_through: {side}\n"))
-        self.assertIn("not an ancestor of HEAD", self.assert_clean())
+        self.assertIn(f"not an ancestor of HEAD; confirm common ancestor {base}", self.assert_clean())
 
     # --- budgets, encoding, and tool failures -----------------------------
     def test_budget_counts_characters_not_bytes(self):

@@ -10,6 +10,7 @@ Exit: 0 PASS, 1 FAIL, 2 usage, 3 INCOMPLETE (JSON: UNCHECKED; never PASS).
 """
 import argparse
 import datetime
+from functools import lru_cache
 import json
 import os
 from os.path import abspath, basename, commonpath, dirname, isdir, isfile, islink, join, lexists, normpath, relpath, splitext
@@ -17,6 +18,7 @@ import re
 import subprocess
 import sys
 import traceback
+from unicodedata import category
 from urllib.parse import unquote
 FORMAT = '4'
 README_CHARS = 8000
@@ -76,7 +78,7 @@ V2_LEDGERS = 'STATUS.md', 'HISTORY.md', '.bootstrap'
 FENCE_RE = re.compile('^ {0,3}(`{3,}|~{3,})')
 ATX_RE = re.compile(r'^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$')
 SETEXT_RE = re.compile('^ {0,3}(=+|-+)[ \\t]*$')
-CODE_RE = re.compile('(`+)(.+?)\\1')
+CODE_RE = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)')
 LABEL_RE = re.compile(r'!?\[(?:[^\[\]\\]|\\.|\[[^\]]*\])*\]\(')
 REFDEF_RE = re.compile(r'^ {0,3}\[(?!\^)([^\]]+)\]:[ \t]*(<[^>]*>|\S+)')
 SCHEME_RE = re.compile('^[a-zA-Z][a-zA-Z0-9+.-]*:')
@@ -173,15 +175,15 @@ def read_text(path):
 
 def front_matter(text):
     lines = text.splitlines()
-    if not lines or lines[0].strip() != '---': return {}
     data = {}
-    for line in lines[1:]:
-        if line.strip() == '---': return data
+    end = _fm_end(lines)
+    if not end: return data
+    for line in lines[1:end - 1]:
         match = re.match(r'^([A-Za-z_][\w-]*):[ \t]*(.*?)[ \t]*$', line)
         if match:
             value = re.sub('(^|[ \\t]+)#.*$', '', match.group(2)).strip()
             data[match.group(1)] = value.strip('\'"')
-    return {}
+    return data
 
 def _fm_end(lines):
     if lines and lines[0].strip() == '---':
@@ -209,13 +211,7 @@ def markdown_lines(text):
         yield index + 1, visible
 
 def strip_comments(line, in_comment, comments=None):
-    spans = [m.span() for m in CODE_RE.finditer(line)]
-
-    def opener(start):
-        pos = line.find('<!--', start)
-        while pos != -1 and any(a <= pos < b for a, b in spans):
-            pos = line.find('<!--', pos + 4)
-        return pos
+    prose = blank_inline_code(line) if '<!--' in line else line
     out, pos, opened = [], 0, None
     while pos <= len(line):
         if in_comment:
@@ -224,7 +220,7 @@ def strip_comments(line, in_comment, comments=None):
             if comments is not None and opened is not None: comments.append(line[opened:end])
             pos, in_comment, opened = end + 3, False, None
         else:
-            begin = opener(pos)
+            begin = prose.find('<!--', pos)
             if begin == -1:
                 out.append(line[pos:])
                 break
@@ -254,11 +250,24 @@ def headings(text, md=None):
         elif previous is None: previous = num, line
 
 def heading_text(raw):
-    text = re.sub(r'!?\[([^\]]*)\]\([^)]*\)', '\\1', raw)
-    text = re.sub('`([^`]*)`', '\\1', text)
-    text = re.sub(r'(\*\*|\*)(\S(?:.*?\S)?)\1', '\\2', text)
-    text = re.sub(r'(?<!\w)(__|_)(\S(?:.*?\S)?)\1(?!\w)', '\\2', text)
-    return re.sub('<[^>]+>', '', text).strip()
+    code = []
+
+    def protect(match):
+        value = match[2]
+        if value.startswith(' ') and value.endswith(' ') and value.strip(' '): value = value[1:-1]
+        code.append(value)
+        return f'\0{len(code) - 1}\0'
+
+    text = CODE_RE.sub(protect, raw.replace('\0', '�'))
+    parts, end = [], 0
+    for label, _, stop in inline_links(text):
+        parts.extend((text[end:label.start()], label[0].lstrip('!')[1:-2]))
+        end = stop
+    text = ''.join(parts) + text[end:]
+    text = re.sub(r'(\*\*|\*|~~)(\S(?:.*?\S)?)\1', r'\2', text)
+    text = re.sub(r'(?<!\w)(__|_)(\S(?:.*?\S)?)\1(?!\w)', r'\2', text)
+    text = re.sub('<[^>]+>', '', text)
+    return re.sub(r'\0(\d+)\0', lambda m: code[int(m[1])], text).strip()
 
 def normalized(raw):
     return re.sub(r'^[\d.)\s]+', '', raw).lower()
@@ -267,34 +276,31 @@ def utf8_bytes(text):
     return len(text.encode('utf-8'))
 
 def slug(text):
-    return re.sub(r'[^\w\- ]', '', text.lower()).replace(' ', '-')
-_anchor_cache = {}
-_real_cache = {}
+    return ''.join(c for c in text.lower() if c in ' -' or category(c)[0] in 'LM' or category(c) in ('Nd', 'Nl', 'Pc')).replace(' ', '-')
 SUBMODULE_ROOTS = set()
 REPO_ROOT = [os.sep]
 GENERAL = [False]
 
-def real_path(path):
-    res = _real_cache.get(path)
-    if res is None:
-        res = os.path.realpath(path)
-        _real_cache[path] = res
-    return res
+real_path = lru_cache(maxsize=None)(os.path.realpath)
 
+@lru_cache(maxsize=None)
 def anchors(path):
-    if path not in _anchor_cache:
-        text = read_text(path)
-        md = list(markdown_lines(text))
-        seen, found = {}, set()
-        for _, _, raw in headings(text, md):
-            base = slug(heading_text(raw))
-            count = seen.get(base, 0)
-            seen[base] = count + 1
-            found.add(base if count == 0 else f'{base}-{count}')
-        for _, line in md:
-            found.update(re.findall(r'<a\s+(?:name|id)=\"([^\"]+)\"', line))
-        _anchor_cache[path] = found
-    return _anchor_cache[path]
+    text = read_text(path)
+    md = list(markdown_lines(text))
+    seen, found = {}, set()
+    for _, _, raw in headings(text, md):
+        base = slug(heading_text(raw))
+        anchor, count = base, seen.get(base, 0)
+        while anchor in found:
+            count += 1
+            anchor = f'{base}-{count}'
+        seen[base] = count
+        found.add(anchor)
+    for _, line in md:
+        found.update(re.findall(r'<a\s+(?:name|id)=\"([^\"]+)\"', line))
+    return found
+
+LINK_END_RE = re.compile(r"""[ \t]*(?:(?:"[^"]*"|'[^']*'|\([^)]*\))[ \t]*)?\)""")
 
 def parse_destination(line, start):
     pos, n = start, len(line)
@@ -318,20 +324,20 @@ def parse_destination(line, start):
                 depth -= 1
             pos += 1
         dest = line[begin:pos]
-    while pos < n and line[pos] in ' \t':
-        pos += 1
-    if pos < n and line[pos] in '"\'(':
-        end = line.find(')' if line[pos] == '(' else line[pos], pos + 1)
-        if end == -1: return None
-        pos = end + 1
-        while pos < n and line[pos] in ' \t':
-            pos += 1
-    return dest if pos < n and line[pos] == ')' else None
+    end = LINK_END_RE.match(line, pos)
+    return (dest, end.end()) if end else None
+
+def inline_links(line):
+    end = 0
+    for label in LABEL_RE.finditer(line):
+        if label.start() < end: continue
+        target = parse_destination(line, label.end())
+        if target:
+            dest, end = target
+            yield label, dest, end
 
 def links_in(line):
-    for match in LABEL_RE.finditer(line):
-        destination = parse_destination(line, match.end())
-        if destination is not None: yield destination
+    return (dest for _, dest, _ in inline_links(line))
 
 def link_targets(text, md=None):
     for num, line in markdown_lines(text) if md is None else md:
@@ -365,13 +371,14 @@ def check_link(r, doc, num, tgt, links=None, missing=None):
         if not GENERAL[0]: return
     dest, fragment = resolve(doc, tgt)
     if r.docs is not None and dest not in r.docs: return
-    nested = None
+    def broken(reason):
+        r.error(doc, f'{reason}: {tgt}', num, related=dest)
     if not local(dest):
         if GENERAL[0]:
             try:
                 os.stat(dest)
             except FileNotFoundError:
-                r.error(doc, f'missing external-space target: {tgt}', num, related=dest)
+                broken('missing external-space target')
                 return
             except OSError as error:
                 r.unchecked.append(f'external-space target {tgt}: {error}')
@@ -386,12 +393,12 @@ def check_link(r, doc, num, tgt, links=None, missing=None):
             r.info(doc, f'nested repository/submodule is not populated here; link target not verified: {tgt}', num)
             return
         if not os.path.exists(dest):
-            r.error(doc, f'broken link (in nested repository): {tgt}', num, related=dest)
+            broken('broken link (in nested repository)')
             return
     elif not os.path.exists(dest):
         if missing is not None: missing.append((doc, num, tgt, dest))
         else:
-            r.error(doc, f'broken link: {tgt}', num, related=dest)
+            broken('broken link')
         return
     elif links is not None and dest != doc: links.append((doc, num, tgt, dest))
     if not fragment or not isfile(dest): return
@@ -403,13 +410,13 @@ def check_link(r, doc, num, tgt, links=None, missing=None):
         except OSError as error:
             r.unchecked.append(f'{tgt}: {error}')
             return
-        start_line = int(line_anchor.group(1))
-        end_line = int(line_anchor.group(2)) if line_anchor.group(2) is not None else start_line
-        if start_line < 1 or end_line < start_line: r.error(doc, f'invalid line anchor: {tgt}', num, related=dest)
-        elif end_line > length: r.error(doc, f'line anchor past end of file: {tgt}', num, related=dest)
+        start_line = int(line_anchor[1])
+        end_line = int(line_anchor[2] or line_anchor[1])
+        if start_line < 1 or end_line < start_line: broken('invalid line anchor')
+        elif end_line > length: broken('line anchor past end of file')
         else:
             r.warn(doc, f'line anchors drift when the file changes; link a heading: {tgt}', num)
-    elif dest.lower().endswith('.md') and unquote(fragment) not in anchors(dest): r.error(doc, f'missing heading anchor: {tgt}', num, related=dest)
+    elif dest.lower().endswith('.md') and unquote(fragment) not in anchors(dest): broken('missing heading anchor')
 WRAP_MIN_RUN = 3
 WRAP_MAX_WIDTH = 100
 BLOCK_START_RE = re.compile(r'^\s{0,3}(#|>|\||[-*+]\s|\d+[.)]\s|<|\[[^\]]+\]:|```|~~~)')
@@ -684,7 +691,9 @@ def check_bloat(r, doc, entry, ssot, text, shards_set, cold_set, md):
         many = not is_reg and h2 >= MEGA_DOC_H2_SECTIONS
         lvl = 'WARN' if wc > lim and owned else 'INFO'
         size = f'{wc} chars' if wc > lim else f'{wb} bytes'
-        if wc > lim or wb > DOC_BYTES:
+        if DATED_EARLY_CHARS < wc <= lim and dated:
+            emit('INFO', None, f'{wc} characters with {dated_size}; consolidate current state and move superseded history to {cdest}', f'{pfx}{wc} chars, {dated_size} -> {dact}')
+        elif wc > lim or wb > DOC_BYTES:
             if dated:
                 head = f'{over} and has' if wc > lim else f'{wb} bytes ({wc} chars; >{DOC_BYTES} bytes) with'
                 msg, cand = f'{head} {dated_size}; {dated_tail}', f'{size}, {dated_size} -> {dact}'
@@ -698,12 +707,7 @@ def check_bloat(r, doc, entry, ssot, text, shards_set, cold_set, md):
                     head = f'{wb} bytes ({wc} chars{sec}; >{DOC_BYTES} bytes) is past the UTF-8 reading budget'
                 msg = f'{head}; {split_tail}'
                 cand = size + (f', {h2} sections' if many and wc <= lim else '') + f' -> {sact}'
-            # Early chronology advice retains precedence over the byte-only warning.
-            if wc <= lim and wc > DATED_EARLY_CHARS and dated:
-                msg, cand = f'{wc} characters with {dated_size}; consolidate current state and move superseded history to {cdest}', f'{wc} chars, {dated_size} -> {dact}'
             emit(lvl, None, msg, pfx + cand)
-        elif wc > DATED_EARLY_CHARS and dated:
-            emit('INFO', None, f'{wc} characters with {dated_size}; consolidate current state and move superseded history to {cdest}', f'{pfx}{wc} chars, {dated_size} -> {dact}')
     if c_start is not None:
         if inv_chars > INVERTED_CHARS:
             emit('INFO', c_start, f'cold section starts above {inv_chars} characters of non-cold sections; move active sections above the cold boundary for current-state head-reads', f"{pfx}inverted cold tail ({inv_chars} active chars below) -> {('propose reordering top-down' if ext else 'reorder top-down')}")
@@ -1160,7 +1164,7 @@ def check_confirmed(r, readme, text, since, ssot=None, current_shards=()):
         old_found = invariant_tables(old_lines, old_readme)
         old_links = prose_links(old_lines, old_found[0]) if old_found else []
         if old_links:
-            git_top = real_path(git_output(directory, 'rev-parse', '--show-toplevel').strip())
+            git_top = top_level(directory)
             real_readme = join(real_path(directory), entry)
             seen_old = set()
             for _, target in old_links:
@@ -1415,6 +1419,19 @@ def check_codex(r, root):
             tot, cnt, last = stats(d)
             if last == p and tot >= CODEX_WARN_BYTES: emit(p, tot, cnt)
 
+def review_hint(base, value):
+    if value:
+        try:
+            common = git_output(base, 'merge-base', value, 'HEAD').strip()
+            return f'confirm common ancestor {common} as the catch-up start'
+        except GitError:
+            pass
+    try:
+        head = git_output(base, 'rev-parse', '--short', 'HEAD').strip()
+        return f'review through HEAD {head} before recording it'
+    except GitError:
+        return 'ask the user where catch-up should start'
+
 def check_reviewed(r, entry, value, since=None):
     if not value: return
     if value.startswith('<'):
@@ -1430,11 +1447,10 @@ def check_reviewed(r, entry, value, since=None):
             r.unchecked.append('reviewed_through: SSOT is not inside a git work tree' if 'not a git repository' in stderr else f"reviewed_through: git failed ({stderr.strip() or f'exit code {code}'})")
             return
         exists, _ = verify(base, f'{value}^{{commit}}')
-        if exists == GIT_NO:
-            r.warn(entry, f'reviewed_through {value} is not a commit in this repository (rebased or squashed?); ask the user where catch-up should start', 1)
-            return
         ancestor = git(base, 'merge-base', '--is-ancestor', value, 'HEAD')[0] if exists == 0 else exists
-        if ancestor == GIT_NO: r.warn(entry, f'reviewed_through {value} is not an ancestor of HEAD; ask the user where catch-up should start', 1)
+        if ancestor == GIT_NO:
+            reason = 'not an ancestor of HEAD' if exists == 0 else 'not a commit in this repository (rebased or squashed?)'
+            r.warn(entry, f'reviewed_through {value} is {reason}; {review_hint(base, value if exists == 0 else None)}', 1)
         elif ancestor != 0: r.unchecked.append(f'reviewed_through: git failed with exit code {ancestor}')
         elif not since:
             try:
@@ -1450,7 +1466,7 @@ def git_root_at(path):
     dot = join(path, '.git')
     if not lexists(dot): return False
     try:
-        return os.path.realpath(git_output(path, 'rev-parse', '--show-toplevel').rstrip('\n')) == os.path.realpath(path)
+        return top_level(path) == os.path.realpath(path)
     except FileNotFoundError:
         return isfile(dot) or isfile(join(dot, 'HEAD'))
     except GitError:
@@ -1469,7 +1485,7 @@ def repository_root(base):
         seen |= git_root_at(prefix)
     fallback = probe if probe != base else dirname(base)
     try:
-        return os.path.realpath(git_output(probe, 'rev-parse', '--show-toplevel').rstrip('\n'))
+        return top_level(probe)
     except GitError as error:
         if 'not a git repository' not in str(error): raise
     except FileNotFoundError:
@@ -1572,8 +1588,8 @@ def main(argv):
         docs = {abspath(join(ssot, name)) for name in args.owners} | {selected}
         entry_dir = os.path.realpath(ssot)
         if os.path.realpath(selected) != join(entry_dir, basename(selected)): parser.error('select the entry file by its actual path')
-    _anchor_cache.clear()
-    _real_cache.clear()
+    anchors.cache_clear()
+    real_path.cache_clear()
     UNDECODABLE.clear()
     SUBMODULE_ROOTS.clear()
     r = Report(ssot, docs, args.sections, args.json)

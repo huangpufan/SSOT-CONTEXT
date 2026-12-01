@@ -1,8 +1,61 @@
+import subprocess
 import sys
+import tempfile
+from unittest import mock
 from pathlib import Path
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import engine
+
+
+@unittest.skipUnless(sys.platform.startswith('linux'), 'Linux host resolution')
+class EngineHostTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.proxy = self.home / '.local/agent-proxy-bin'
+        self.bin = self.home / '.local/bin'
+        self.env = {'HOME': temp.name, 'PATH': '/mnt/c/tools:/usr/bin'}
+
+    def test_env_precedence_and_idempotence(self):
+        self.assertEqual(engine.build_host_env(self.env), self.env)
+        for directory in (self.proxy, self.bin):
+            directory.mkdir(parents=True)
+        self.env['PATH'] += ':' + str(self.proxy)
+        env = engine.build_host_env(self.env)
+        self.assertEqual(env['PATH'], f'{self.proxy}:{self.bin}:/mnt/c/tools:/usr/bin')
+        self.assertEqual(engine.build_host_env(env), env)
+        self.assertTrue(self.env['PATH'].startswith('/mnt/c/'))
+
+    def test_version_probes_use_the_resolved_host_and_child_env(self):
+        self.bin.mkdir(parents=True)
+        for host in ('codex', 'dsh'):
+            binary = self.bin / host
+            binary.write_text('#!/bin/sh\n[ "$1" = --version ] && [ "${PATH%%:*}" = "$HOME/.local/bin" ]\n')
+            binary.chmod(0o755)
+            self.assertEqual(engine.check_host_binary(host, self.env), str(binary))
+            binary.write_text('#!/bin/sh\nexit 9\n')
+            with self.assertRaises(subprocess.CalledProcessError) as error:
+                engine.check_host_binary(host, self.env)
+            self.assertEqual(error.exception.returncode, 9)
+            self.assertEqual(engine.check_host_binary(host, self.env, verify_version=False), str(binary))
+
+    def test_windows_wrappers_rejected_before_execution(self):
+        alias = self.home / 'codex'
+        alias.symlink_to('/mnt/c/tools/codex')
+        for binary in ('/mnt/c/tools/codex', str(alias)):
+            with mock.patch.object(engine.shutil, 'which', return_value=binary), \
+                 mock.patch.object(engine.subprocess, 'run') as probe:
+                with self.assertRaisesRegex(RuntimeError, 'Windows wrapper'):
+                    engine.check_host_binary('codex', self.env)
+                probe.assert_not_called()
+
+    def test_missing_and_unsupported_hosts(self):
+        with self.assertRaises(FileNotFoundError):
+            engine.check_host_binary('dsh', {'HOME': str(self.home), 'PATH': str(self.home)})
+        with self.assertRaises(ValueError):
+            engine.check_host_binary('unknown', self.env)
 
 
 class EngineEvidenceTests(unittest.TestCase):

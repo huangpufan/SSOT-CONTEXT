@@ -3,13 +3,49 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shlex
+import shutil
+import subprocess
+import sys
 
 
 HARNESS_FILES = ('paired_runner.py', 'pitfall_reuse.py', 'engine.py', 'dsh_transport.py',
                  'economics.py', 'run.py', 'cases.py', 'run-performance-trials.py')
+
+
+def build_host_env(env=None):
+    """Copy the launch environment and prefer installed Linux host tools on PATH."""
+    result = dict(os.environ if env is None else env)
+    if sys.platform.startswith('linux') and result.get('HOME'):
+        local = Path(result['HOME']) / '.local'
+        preferred = [str(path) for path in (local / 'agent-proxy-bin', local / 'bin')
+                     if path.is_dir()]
+        if preferred:
+            paths = result.get('PATH', os.defpath).split(os.pathsep)
+            result['PATH'] = os.pathsep.join(preferred + [p for p in paths if p not in preferred])
+    return result
+
+
+def check_host_binary(host, env=None, *, verify_version=True):
+    """Return the executable path or raise if host resolution or its version probe fails."""
+    if host not in ('codex', 'dsh'):
+        raise ValueError(f'unsupported benchmark host: {host}')
+    env = build_host_env(env)
+    binary = shutil.which(host, path=env.get('PATH', os.defpath))
+    if binary is None:
+        raise FileNotFoundError(f'{host} missing from benchmark PATH')
+    path = Path(binary).absolute()
+    if sys.platform.startswith('linux') and any(
+        candidate.is_relative_to('/mnt/c') for candidate in (path, path.resolve())
+    ):
+        raise RuntimeError(f'{host} resolves to a Windows wrapper on Linux: {path}')
+    if verify_version:
+        subprocess.run([str(path), '--version'], env=env, stdin=subprocess.DEVNULL,
+                       capture_output=True, check=True, timeout=20)
+    return str(path)
 
 
 def harness_hashes(base_dir=None) -> dict[str, str]:

@@ -55,7 +55,7 @@ ARROW="${CYAN}›${NC}"
 # -----------------------------------------------------------------------------
 # Globals populated by argument parsing
 # -----------------------------------------------------------------------------
-MODE="install"          # install | uninstall | upgrade | list-agents | check-block | sync-block
+MODE="install"          # install | uninstall | upgrade | list-agents | check-block | sync-block | check-all | sync-all
 ARG_AGENT=""
 ARG_SCOPE=""
 ARG_LANG=""
@@ -1736,7 +1736,11 @@ run_check_block() {
   local note=""
   [[ "$BLOCK_LEGACY" -eq 1 ]] && note=" (uses legacy SSOT-SKILL markers)"
   warn "managed block outdated: $ARG_BLOCK_FILE (format ${BLOCK_FMT}, lang=${BLOCK_LANG}; expected v${VERSION})${note}"
-  info "Run with --sync-block \"$ARG_BLOCK_FILE\" to update only the marked block."
+  if [[ "$MODE" == "check-all" ]]; then
+    print_batch_fix --sync-all
+  else
+    info "Run with --sync-block \"$ARG_BLOCK_FILE\" to update only the marked block."
+  fi
   return 1
 }
 
@@ -1807,6 +1811,103 @@ run_sync_block() {
   [[ "$verify_final" == "$BLOCK_EXPECTED" ]] || die "post-write readback mismatch on $ARG_BLOCK_FILE"
   ok "synced managed block: $ARG_BLOCK_FILE (format ${BLOCK_FMT}, lang=${BLOCK_LANG}, v${VERSION})"
   return 0
+}
+
+# Print a replayable command for the same bundle, including a pinned source.
+print_batch_fix() {
+  printf '  Fix: '
+  if [[ ! -f "$SCRIPT_FILE" ]]; then
+    printf 'curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | '
+  fi
+  if [[ -n "$batch_source" ]]; then printf 'SOURCE_DIR=%q ' "$batch_source"; fi
+  if [[ -f "$SCRIPT_FILE" ]]; then
+    printf 'bash %q' "$SCRIPT_FILE"
+  else
+    printf 'bash -s --'
+  fi
+  printf ' %q' "$@"
+  if [[ -n "$batch_ref" ]]; then printf ' --ref %q' "$batch_ref"; fi
+  printf '\n'
+}
+
+check_project_skills() {
+  local agent base skill version linked failed=0
+  local -a installed mismatched
+  for agent in codex claude-code dsh windsurf; do
+    base="${AGENT_PROJECT_BASES[$agent]}"
+    if [[ ! -d "$base" ]]; then
+      info "$base: directory absent"
+      continue
+    fi
+    installed=()
+    mismatched=()
+    linked=0
+    for skill in "${BUNDLE_SKILLS[@]}"; do
+      if [[ -e "$base/$skill" || -L "$base/$skill" ]]; then
+        installed+=("$skill")
+        [[ ! -L "$base/$skill" ]] || linked=1
+        if ! cmp -s "$base/$skill/SKILL.md" "$SOURCE_DIR/skills/$skill/SKILL.md"; then
+          mismatched+=("$skill")
+        fi
+      elif [[ " ${CORE_SKILLS[*]} " == *" $skill "* ]]; then
+        mismatched+=("$skill")
+      fi
+    done
+    if (( ${#installed[@]} == 0 )); then
+      info "$base: no SSOT skills installed"
+      continue
+    fi
+    version="$(skill_protocol_version "$base/$PRIMARY_SKILL/SKILL.md")"
+    info "$base: v${version:-unknown} (bundle v$VERSION), installed: ${installed[*]}"
+    if [[ "$version" != "$VERSION" ]] || (( ${#mismatched[@]} )); then
+      warn "$base: skill drift (missing or different SKILL.md: ${mismatched[*]:-none})"
+      if [[ -d "$base/$PRIMARY_SKILL" && "$linked" == 0 ]]; then
+        print_batch_fix --upgrade --agent "$agent" --scope project --lang "$(detect_installed_lang "$base")"
+      else
+        [[ "$linked" == 0 ]] || info "Update the linked checkout, or convert these links to copies with:"
+        print_batch_fix --quickstart --agent "$agent" --scope project --lang "$(detect_installed_lang "$base")"
+      fi
+      failed=1
+    else
+      ok "$base: current"
+    fi
+  done
+  return "$failed"
+}
+
+run_project_blocks() {
+  local batch_source="$SOURCE_DIR" batch_ref="$ARG_REF"
+  [[ -z "$ARG_ENTRY" ]] || die "use --entry with a single --check-block or --sync-block target"
+  ensure_source
+  VERSION="$(read_version_file)"
+  # Resolve --ref once, then reuse the same checkout for every file
+  local ARG_REF="" ARG_LANG="" ARG_BLOCK_FILE
+  local failed=0 count=0 file target project_root
+  project_root="$(pwd -P)"
+  if [[ "$MODE" == "check-all" ]]; then check_project_skills || failed=1; fi
+
+  local -A seen=()
+  for file in "${BLOCK_INSTRUCTION_FILES[@]}" * .[!.]* ..?* .cursor/rules/*.mdc .windsurf/rules/*.md; do
+    [[ -f "$file" && -z "${seen[$file]+x}" ]] || continue
+    seen[$file]=1
+    ARG_BLOCK_FILE="./$file"
+    if LC_ALL=C grep -IEq $'^<!-- SSOT-(CONTEXT|SKILL):BEGIN -->\r?$' "$ARG_BLOCK_FILE"; then
+      count=$((count + 1))
+    elif [[ $? -eq 1 ]]; then
+      continue
+    else
+      return 1
+    fi
+    if [[ "$MODE" == "check-all" ]]; then
+      run_check_block || failed=1
+    else
+      target="$(resolve_block_target "$ARG_BLOCK_FILE")"
+      [[ "$target" == "${project_root%/}/"* ]] || die "batch sync target is outside the project: $file -> $target"
+      run_sync_block
+    fi
+  done
+  info "$count marked instruction file(s) found in $project_root"
+  return "$failed"
 }
 
 # Print the protocol_version a SKILL.md declares, or nothing if it has none.
@@ -2248,6 +2349,7 @@ USAGE:
   install.sh --upgrade [--agent <list>] [--scope <global|project>]
   install.sh --check-block <file> [--agent <key>] [--scope <global|project>] [--lang <en|zh>] [--entry <path>]
   install.sh --sync-block <file> [--agent <key>] [--scope <global|project>] [--lang <en|zh>] [--entry <path>]
+  install.sh --check-all | --sync-all
   install.sh --list-agents
 
 OPTIONS:
@@ -2272,6 +2374,8 @@ OPTIONS:
   --upgrade                 Re-install detected locations; respects --agent/--scope
   --check-block <file>      Check whether the SSOT-CONTEXT marked block in <file> is current (read-only)
   --sync-block <file>       Update only the SSOT-CONTEXT marked block in <file>; leave other lines intact
+  --check-all               Check project host skill versions and marked instruction files from the current directory
+  --sync-all                Refresh those blocks in place, preserving each file's format, entry and language
   --entry <path>            Explicit format-5 entry path for --check-block / --sync-block
   --list-agents             Print supported agents (KEY / NAME / DETECT / PATH)
   --ui-lang <en|zh>         Installer UI language (default: auto from $LANG)
@@ -2355,6 +2459,8 @@ parse_args() {
         MODE="uninstall"; shift ;;
       --upgrade)
         MODE="upgrade"; shift ;;
+      --check-all|--sync-all)
+        MODE="${1#--}"; shift ;;
       --check-block)
         [[ $# -ge 2 ]] || die "--check-block requires a file path"
         MODE="check-block"; ARG_BLOCK_FILE="$2"; shift 2 ;;
@@ -2800,6 +2906,10 @@ main() {
     banner
     print_agent_list
     exit 0
+  fi
+  if [[ "$MODE" == "check-all" || "$MODE" == "sync-all" ]]; then
+    run_project_blocks
+    exit $?
   fi
   if [[ "$MODE" == "check-block" ]]; then
     run_check_block

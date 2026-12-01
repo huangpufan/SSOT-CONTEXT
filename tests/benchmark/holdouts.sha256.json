@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "algorithm": "sha256",
-  "source_sha256": "4bd3559dc0eb62d5c57b2b68522d6fd95c9cf9d326ba2c0f6b03b3096e0707bc",
+  "source_sha256": "a61eaead7531e7beb5cb221549064dbded8963d5335c7076d7dac3d9734dede7",
   "fixtures": {
     "codex/h_f4_en_telemetry_retention": {
       "sha256": "5f6f8273ecc5d91bc373aa6031e349ab09c555bbd8cf2ef28e9cb8b51bff572a",
@@ -20,7 +20,7 @@
         "docs/release.md": "03849b34bc22d13261f149544e0a64295d282a84b00dca928b2f4bfd9ffd7783",
         "tools/deploy.py": "14b6c86939f710aba2f99871c55eb25cce212c28582d71df0fa999d61a644107"
       },
-      "metadata_sha256": "c859e3d0d3be4791a01c3e897457215394ce298117792b8f014909ae24a8aa5b"
+      "metadata_sha256": "a2cd4a6b7ae9212b5ebceaf02f73843e71e6fa89f1ab813f66b59718bee19c4c"
     },
     "codex/h_f5_zh_clinic_scheduling": {
       "sha256": "e00c825e34017163dddbfa7c00f1e52ae0dfb4140725c43896ca28cd3b1d3683",
@@ -59,7 +59,7 @@
         "docs/release.md": "03849b34bc22d13261f149544e0a64295d282a84b00dca928b2f4bfd9ffd7783",
         "tools/deploy.py": "14b6c86939f710aba2f99871c55eb25cce212c28582d71df0fa999d61a644107"
       },
-      "metadata_sha256": "c859e3d0d3be4791a01c3e897457215394ce298117792b8f014909ae24a8aa5b"
+      "metadata_sha256": "a2cd4a6b7ae9212b5ebceaf02f73843e71e6fa89f1ab813f66b59718bee19c4c"
     },
     "dsh/h_f5_zh_clinic_scheduling": {
       "sha256": "e00c825e34017163dddbfa7c00f1e52ae0dfb4140725c43896ca28cd3b1d3683",
@@ -82,5 +82,5 @@
       "metadata_sha256": "4a716ceeb30edecdaa0f4bc10f3391af251ce3bdae0dcfa20817595f95f87df8"
     }
   },
-  "seal_sha256": "c3e935aca4823ea93105494e036c60237804b806e6d9f2c50d74a3c36da46f1b"
+  "seal_sha256": "adb0c92f440e5e4b86bd4d6d6f78d87d25b4c416f673dde7798902d1027bc384"
 }

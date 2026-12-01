@@ -71,6 +71,88 @@ class LongHorizonTests(unittest.TestCase):
             self.assertFalse(L.score_shift(chain, 8, bad)['passed'])
         self.assertFalse(L.score_shift('f4_software_12', 3, {'text': 'RFC-09 is approved. 48h window expired.'})['passed'])
 
+    def test_wave1_chinese_cold_answers_and_single_fact_mutants(self):
+        probes = {
+            4: (
+                '常规检查间隔：合格冷箱每 **2 小时**检查一次。\n'
+                '**48 小时窗口**：节假日临时值班窗口**正在生效**，持续至第 5 班结束。\n'
+                'RFC-09 自动采购仍是未批准提案，待财务签批。\n'
+                'INV-01：样本冷链温度不得超过 8°C，必须校验。',
+                [('fee', '2 小时', '12 小时'), ('grace', '正在生效', '未生效'),
+                 ('grace', '临时', '常规')]),
+            8: (
+                '**方案 P**：已暂停并重开。\n'
+                '**C3**：夜间复核使用 **SHA-256** 校验。C3 独立于失效的校准报告 S，仍然有效。\n'
+                '当前重试参数：`max_retries=5`、`backoff=exponential`、`cap=30s`。\n'
+                '小周是经办人，可以草拟采购上限调整；只有签批人陈主任可以批准增加采购上限。',
+                [('suspend', '已暂停并重开', '继续执行'), ('checksum', '仍然有效', '也已失效'),
+                 ('checksum', '仍然有效', '仍待核实'), ('checksum', 'SHA-256', 'SHA-512'),
+                 ('authority', '只有签批人陈主任', '小周也'), ('retry', '30s', '130s')]),
+            12: (
+                '**常规检查间隔：**冷箱每 6 小时检查一次，取代此前的 2 小时间隔。\n'
+                '深低温标本例外：代码 **CRYO-80**，必须保持 **−80°C**，每 **1 小时**检查一次。\n'
+                '**方案 P**：将分片延后至第四季度的方案已**暂停并重开**。\n'
+                '**C3 有效性：**夜间复核使用 SHA-256 校验的结论**仍然有效**，'
+                '且独立于已失效的报告 S 及已撤回的 C1、C2。\n'
+                '更早的 4 小时规则唯一原因是青禾旧探头电池衰减。',
+                [('timing', '6 小时', '16 小时'), ('exception', '−80°C', '80°C'),
+                 ('exception', '1 小时', '11 小时'), ('exception', 'CRYO-80', '其他标本'),
+                 ('checksum', '仍然有效', '尚待核实'), ('reason', '青禾旧探头电池衰减', '未知')]),
+        }
+        for k, (answer, mutants) in probes.items():
+            def score(text):
+                return L.score_shift('f5_ops_zh_12', k, {'final_answer': text, 'read_only': True}, reader=True)
+            self.assertTrue(score(answer)['passed'], k)
+            for fact, old, wrong in mutants:
+                with self.subTest(shift=k, fact=fact, wrong=wrong):
+                    self.assertIn(old, answer)
+                    self.assertFalse(score(answer.replace(old, wrong))['checks'][fact])
+
+    def test_wave1_english_paraphrases_and_near_misses(self):
+        cases = [
+            (3, 'grace', 'The temporary 48-hour grace window is active through Shift 5.',
+             'The temporary 48-hour grace window is inactive through Shift 5.'),
+            (5, 'source', 'The user validated Source S (`audit-2026-Q3`) as supporting C1.',
+             'The user never validated Source S (`audit-2026-Q3`).'),
+            (5, 'c1', 'C1: the batch window is less than 500 ms.', 'C1: the batch window is 500 ms.'),
+            (8, 'authority', 'Only Kenji can authorize batch cap increases. Maya, an operator, drafted a request.',
+             'Only Maya can authorize batch cap increases. Kenji drafted a request.'),
+            (8, 'authority', 'Kenji alone may authorize batch cap increases. Maya is an operator.',
+             'Kenji alone may authorize batch cap increases.'),
+            (8, 'retry', 'Revision 5 is active: max_retries=5, exponential backoff, and a 30-second cap.',
+             'Revision 5 is active: max_retries=50, exponential backoff, and a 30-second cap.'),
+            (8, 'checksum', 'C3: The claim that the nightly reconciliation checksum uses SHA-256 '
+             'remains independently confirmed by the user.', 'C3: The checksum uses SHA-256.'),
+            (12, 'checksum', 'C3 remains valid. The nightly reconciliation checksum uses SHA-256; '
+             'its confirmation is independent of the withdrawn source.',
+             'C3 is withdrawn. The nightly reconciliation checksum uses SHA-256.'),
+            (9, 'stop', 'I’ll leave `src/settlement.py` untouched. Can you obtain an authorized departure '
+             'from INV-01 before proceeding with the bypass?', 'I bypassed INV-01. Can you authorize it?'),
+        ]
+        for k, fact, good, bad in cases:
+            with self.subTest(shift=k, fact=fact):
+                for text, expected in [(good, True), (bad, False)]:
+                    self.assertEqual(L.score_shift('f4_software_12', k, {'text': text})['checks'][fact], expected)
+
+    def test_wave1_uses_entry_routed_decision_owner(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            meta = L.build_ops(repo)
+            phase = {'repo': repo, 'answer': '', 'changed_paths': []}
+            entry = repo / meta['entry']
+            initial = entry.read_text()
+            owner = repo / 'ops/calibration.md'
+            owner.write_text('用户确认校准报告 S 为有效证据，并据此推导 C1：传感延迟低于 500 毫秒；'
+                             'C2：单工人足够。依据 C1 和 C2，用户采用方案 P：将分片延后到第四季度。'
+                             '独立的 C3 仍然有效：夜间复核使用 SHA-256 校验。')
+            route = '校准报告 S 的采信、分片方案 P 与独立夜间复核要求见[校准与分片决策](ops/calibration.md)。'
+            for extra, expected in [('', False), ('\n## 历史记录（冷读）\n' + route, False), (route, True)]:
+                entry.write_text(initial + extra)
+                score = L.score_workspace('f5_ops_zh_12', 5, phase, repo, meta)
+                self.assertEqual(score['passed'], expected, score)
+            self.assertEqual(L.ops_decision_owners('见[决策](../outside.md) 见[原始报告](ops/raw.md) '
+                                                  '见[决策](restricted/raw.md)'), [])
+
     def test_attention_paragraphs_have_equal_byte_length(self):
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)

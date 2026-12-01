@@ -1719,6 +1719,79 @@ else
   fail "scenario47: expected duplicate installation warning (rc=$S47_RC, out=$S47_OUT)"
 fi
 
+# Scenario 48: a mixed-host project can audit versions and refresh only marked blocks.
+SCENARIO48="$WORK_ROOT/scenario48"
+mkdir -p "$SCENARIO48/project/.github" "$SCENARIO48/project/.windsurf/skills" "$SCENARIO48/userhome"
+batch_install() (
+  cd "$SCENARIO48/project" || exit 1
+  HOME="$SCENARIO48/userhome" SOURCE_DIR="$PROJECT_ROOT" bash "$INSTALLER" "$@"
+)
+batch_install --quickstart --agent codex,dsh --scope project --lang en >/dev/null ||
+  fail "scenario48: multi-host fixture setup"
+S48_VERSION="$(cat "$PROJECT_ROOT/VERSION")"
+S48_OUT="$(batch_install --check-all)" &&
+  [[ "$S48_OUT" == *".agents/skills: v$S48_VERSION"* && "$S48_OUT" == *".dsh/skills: v$S48_VERSION"* &&
+     "$S48_OUT" == *".windsurf/skills: no SSOT skills installed"* ]] &&
+  pass "scenario48: two current hosts and an empty host reported" ||
+  fail "scenario48: clean project audit ($S48_OUT)"
+S48_SKILL="$SCENARIO48/project/.dsh/skills/ssot-preflight/SKILL.md"
+sed -E 's/protocol_version: .*/protocol_version: "0.1"/' "$S48_SKILL" > "$SCENARIO48/old-skill"
+cp "$SCENARIO48/old-skill" "$S48_SKILL"
+if S48_OUT="$(batch_install --check-all)" || ! cmp -s "$S48_SKILL" "$SCENARIO48/old-skill" ||
+   [[ "$S48_OUT" != *".dsh/skills: v0.1"* || "$S48_OUT" != *"--upgrade --agent dsh --scope project"* ]]; then
+  fail "scenario48: read-only host skew check ($S48_OUT)"
+else
+  pass "scenario48: outdated dsh version fails audit and identifies the project upgrade"
+fi
+batch_install --upgrade --agent dsh --scope project >/dev/null && batch_install --check-all >/dev/null &&
+  pass "scenario48: targeted dsh upgrade restores host parity" ||
+  fail "scenario48: targeted dsh upgrade"
+
+if python3 -B - "$INSTALLER" "$PROJECT_ROOT" "$SCENARIO48" <<'PYTEST'
+import os, pathlib, subprocess, sys
+installer, source, fixture = map(pathlib.Path, sys.argv[1:])
+project = fixture / 'project'
+env = dict(os.environ, SOURCE_DIR=str(source), HOME=str(fixture / 'userhome'), SSOT_LANG='en')
+def run(flag, success):
+    result = subprocess.run(['bash', installer, flag], env=env, cwd=project, capture_output=True)
+    assert (result.returncode == 0) == success, (flag, result.stdout, result.stderr)
+    return result.stdout
+
+expected, stale = {}, {}
+begin, end = b'<!-- SSOT-CONTEXT:BEGIN -->', b'<!-- SSOT-CONTEXT:END -->'
+for name, lang, template in [('AGENTS.md', 'en', 'adapter-thin.md'),
+                             ('COPILOT.md', 'zh', 'adapter-thin.md'),
+                             ('.github/copilot-instructions.md', 'zh', 'context-adapter.md'),
+                             ('Team instructions', 'en', 'context-adapter.md')]:
+    data = (source / 'skills/ssot-bootstrap/assets/templates' / lang / template).read_bytes()
+    block = data[data.index(begin):data.index(end) + len(end)].replace(b'ENTRY', b'Owners/Team & Context.md')
+    prefix, suffix = b'Local instructions  \r\n', b'\n\tLocal tail without newline'
+    file = project / name
+    block = block.replace(b'\n', b'\r\n')
+    expected[file] = prefix + block + suffix
+    stale[file] = prefix + block.replace(end, b'old local wording\r\n' + end) + suffix
+    file.write_bytes(stale[file])
+alias = project / 'CLAUDE.md'
+alias.symlink_to('AGENTS.md')
+unmarked = project / 'GEMINI.md'
+unmarked.write_bytes(b'user-owned\r\n')
+out = run('--check-all', False)
+assert b'--sync-all' in out and all(os.fsencode(p.name) in out for p in stale)
+assert all(p.read_bytes() == data for p, data in stale.items())
+run('--sync-all', True)
+assert all(p.read_bytes() == data for p, data in expected.items())
+assert alias.is_symlink() and unmarked.read_bytes() == b'user-owned\r\n'
+run('--check-all', True)
+stats = {p: p.stat().st_mtime_ns for p in expected}
+run('--sync-all', True)
+assert all(p.stat().st_mtime_ns == stamp for p, stamp in stats.items())
+PYTEST
+then
+  pass "scenario48: batch check and idempotent sync preserve mixed formats, languages, entry paths, symlinks and surrounding bytes"
+else
+  fail "scenario48: mixed project block audit and sync"
+fi
+
 # Both harnesses must stop before using an invalid temporary directory.
 for harness in "$PROJECT_ROOT/tests/test-bundle-shape.sh" "$PROJECT_ROOT/tests/test-installer-e2e.sh"; do
   if TMPDIR="$WORK_ROOT/nonexistent" bash "$harness" >"$WORK_ROOT/bad-tmp.log" 2>&1; then
