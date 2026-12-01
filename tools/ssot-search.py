@@ -1,0 +1,534 @@
+#!/usr/bin/env -S python3 -IS
+"""Search Markdown owner sections within an authorized working-tree root.
+
+The default scope is the whole root. Use --paths for a narrower authorization.
+Restricted directories, installed skills and excluded paths are pruned before
+opening them. Cold history is opt-in. Neighbors refer to scoped Markdown files.
+An explicit private cache stores source passages and counts, refreshed against
+current readable contents. Exit 0 for a complete scan, 2 for usage, 3 for gaps.
+"""
+import argparse
+from collections import Counter, defaultdict, namedtuple
+from contextlib import contextmanager
+from fnmatch import fnmatchcase
+from functools import lru_cache
+import math
+import os
+import re
+import stat
+import sys
+
+SKIP = {".git", "__pycache__", "node_modules", ".venv", "venv", "restricted"}
+SKILL_HOSTS = {".agents", ".claude", ".codex", ".dsh"}
+FILE_LIMIT = 16 * 1024 * 1024
+CACHE_LIMIT = 64 * 1024 * 1024
+CACHE_MAGIC = b"SSOT search index v1\n"
+
+CJK = "\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af\u3040-\u30ff\uac00-\ud7a3"
+WORDS = re.compile(rf"[a-zA-Z]+(?:-[a-zA-Z0-9]+)*|[0-9]+|[{CJK}]+")
+CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[A-Z]+")
+SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+HEADING = re.compile(r"^ {0,3}(#{1,4})(?:[ \t]+(.*?)|$)(?:\s+#+)?\s*$")
+COLD_HEAD = re.compile(r"^(?:history\s*\(cold\)|历史记录\s*（冷读）)$", re.I)
+INV_ROW = re.compile(r"^\s*\|\s*`?INV-[\w-]+\b", re.I)
+CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+Section = namedtuple("Section", "path start_line end_line heading is_cold text body title active links")
+
+
+def safe(text):
+    return CONTROLS.sub(lambda m: ascii(m[0])[1:-1], text)
+
+
+@lru_cache(maxsize=8192)
+def word_tokens(word):
+    if not word.isascii():
+        return (*word, *(word[i:i + 2] for i in range(len(word) - 1)))
+    if "-" in word:
+        if word.rsplit("-", 1)[1].isdigit():
+            return (word.lower(),)
+        return tuple(token for part in word.split("-") for token in tokens(part))
+    if word.isdigit():
+        return (word,)
+    parts = []
+    for part in CAMEL.findall(word):
+        s = part.lower()
+        if len(s) > 4 and s.endswith("ies"):
+            s = s[:-3] + "y"
+        elif s.endswith(("ches", "shes", "xes", "zes", "sses")):
+            s = s[:-2]
+        elif len(s) > 3 and s.endswith("s") and not s.endswith(("ss", "us", "is")):
+            s = s[:-1]
+        for suffix in ("ing", "ed", "ion"):
+            if len(s) >= len(suffix) + 3 and s.endswith(suffix):
+                s = s[:-len(suffix)]
+                if len(s) > 2 and s[-1] == s[-2] and s[-1] in "bdgmnprt":
+                    s = s[:-1]
+                elif s.endswith(("at", "iz", "clud", "rit", "mov")):
+                    s += "e"
+                break
+        parts.append(s)
+    return tuple(parts)
+
+
+def tokens(text):
+    for word in WORDS.findall(text):
+        yield from word_tokens(word)
+
+
+@lru_cache(maxsize=512)
+def short_counts(text):
+    # Template headings and short repeated clauses recur across owner files.
+    return Counter(tokens(text))
+
+
+def counts(text):
+    return short_counts(text) if len(text) <= 256 else Counter(tokens(text))
+
+
+def relative(value):
+    if not value or os.path.isabs(value) or ".." in value.split("/") or CONTROLS.search(value):
+        raise ValueError(f"expected a relative path without '..': {value!r}")
+    return os.path.normpath(value)
+
+
+@lru_cache(maxsize=1024)
+def cold_path(path):
+    parts = path.lower().split("/")
+    name = parts[-1].removesuffix(".md")
+    return (any(p in {"decisions", "archive", "archives", "history", "历史记录"} or p.endswith("归档") for p in parts)
+            or name in {"history", "archive"} or name.endswith(("-history", "_history", "-archive", "_archive", "归档"))
+            or parts[-2:] == ["invariants", "retired.md"])
+
+
+def match_glob(path, pattern):
+    """A bare pattern matches a basename. In path patterns ** spans zero or more directories."""
+    if "/" not in pattern:
+        return fnmatchcase(os.path.basename(path), pattern)
+    parts = path.split("/")
+    positions = {0}
+    for component in pattern.split("/"):
+        if component == "**":
+            positions = set(range(min(positions), len(parts) + 1))
+        else:
+            positions = {i + 1 for i in positions if i < len(parts) and fnmatchcase(parts[i], component)}
+        if not positions:
+            return False
+    return len(parts) in positions
+
+
+def excluded(path, args):
+    name = os.path.basename(path)
+    if name in SKIP or (name == "skills" and os.path.basename(os.path.dirname(path)) in SKILL_HOSTS):
+        return True
+    if not args.include_cold and cold_path(path):
+        return True
+    return bool(args.exclude) and any(match_glob(path, pat) for pat in args.exclude)
+
+
+@contextmanager
+def directory(base_fd, path):
+    """Pin each directory component before opening its child."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
+    fd = os.dup(base_fd)
+    try:
+        for part in path.split("/"):
+            if part in ("", "."):
+                continue
+            if part == "..":
+                raise ValueError("parent traversal is invalid")
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def regular_file(parent, name, limit):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    fd = os.open(name, flags, dir_fd=parent)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError("expected a regular file within the size limit")
+        yield fd, info.st_size
+    finally:
+        os.close(fd)
+
+
+def read_file(parent, name, limit):
+    with regular_file(parent, name, limit) as (fd, size):
+        data = os.read(fd, size + 1)
+        if len(data) != size:
+            raise ValueError("file size changed during read")
+        return data
+
+
+def sources(root, args, errors):
+    """Explicit scope opens only ancestors. Directory enumeration prunes before stat/open."""
+    visited = set()
+    pending = list(args.paths)
+    while pending:
+        path = pending.pop()
+        if path in visited:
+            continue
+        visited.add(path)
+        try:
+            parent, name = os.path.split(path)
+            with directory(root, parent) as fd:
+                mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+                if stat.S_ISDIR(mode):
+                    with directory(fd, name) as child, os.scandir(child) as entries:
+                        for entry in entries:
+                            rel = os.path.join(path, entry.name) if path != "." else entry.name
+                            if excluded(rel, args) or rel == args.index_cache:
+                                continue
+                            try:
+                                if entry.is_symlink():
+                                    errors.append(f"{rel}: skipped symlink")
+                                elif entry.is_dir(follow_symlinks=False):
+                                    pending.append(rel)
+                                elif entry.name.lower().endswith(".md") and rel not in visited:
+                                    visited.add(rel)
+                                    yield rel, read_file(child, entry.name, FILE_LIMIT)
+                            except (OSError, ValueError) as exc:
+                                errors.append(f"{rel}: {exc}")
+                elif stat.S_ISREG(mode) and name.lower().endswith(".md"):
+                    yield path, read_file(fd, name, FILE_LIMIT)
+                else:
+                    errors.append(f"{path}: expected a directory or regular Markdown file")
+        except (ValueError, OSError) as exc:
+            errors.append(f"{path}: {exc}")
+
+
+@lru_cache(maxsize=1)
+def markdown():
+    # The sibling CLI owns the Markdown visibility and explicit-link grammar.
+    # run_path executes its source without creating a tools/__pycache__.
+    import runpy
+    from types import SimpleNamespace
+    return SimpleNamespace(**runpy.run_path(os.path.join(os.path.dirname(__file__), "ssot-backlinks.py")))
+
+
+def active_row(line):
+    if not INV_ROW.match(line):
+        return False
+    cells = re.split(r"(?<!\\)\|", line.strip().strip("|"))
+    return len(cells) >= 5 and cells[4].strip().casefold() in {"confirmed", "active"}
+
+
+SIMPLE_LINK = re.compile(r"\[[^\[\]\n\\`]*\]\(([^\s():?#%\\<>]+\.md)(#[\w-]+)?\)")
+
+
+def section_links(path, heading, lines, text):
+    if "[" not in text and "[" not in heading:
+        return []
+    source = heading + "\n" + text
+    # The common plain relative-link subset has no escapes, titles, code or references.
+    # Fall back as a whole section so one multiline code span can hide later links.
+    if "`" not in source and "\\" not in source:
+        remaining = SIMPLE_LINK.sub("", source)
+        if "[" not in remaining and "]" not in remaining:
+            links = []
+            for match in SIMPLE_LINK.finditer(source):
+                target = os.path.normpath(os.path.join(os.path.dirname(path), match[1]))
+                if not os.path.isabs(target) and not target.startswith("../"):
+                    links.append(target + (match[2] or ""))
+            return list(dict.fromkeys(links))
+    links = []
+    md = markdown()
+    visible = [(i, line, not line.strip()) for i, line in enumerate([heading, *lines])]
+    ticks = 0
+    for i, (_, line, blank) in enumerate(visible):
+        if blank:
+            ticks = 0
+            continue
+        definition = md.REFDEF_RE.match(line) if not ticks else None
+        destinations, ticks = md.scan_inline_links(line, ticks, visible, i)
+        if definition:
+            destinations.append(definition[2].strip("<>"))
+        for dest in destinations:
+            target, fragment = md.resolve_local_target(path, dest)
+            if target:
+                links.append(target + ("#" + fragment if fragment else ""))
+    return list(dict.fromkeys(links))
+
+
+def build_section(path, start, end, heading, cold, lines):
+    text = "\n".join(lines).strip()
+    active = {}
+    if not cold and "|" in text:
+        active = Counter()
+        for line in lines:
+            if active_row(line):
+                active.update(tokens(line))
+    return Section(path, start, end, heading, cold, text, counts(text),
+                   counts(heading), active, section_links(path, heading, lines, text))
+
+
+COLD_TIER = re.compile(r"""^ssot_tier:\s*["']?cold["']?\s*(?:#.*)?$""", re.I | re.M)
+
+
+def sections(path, data, include_cold):
+    text = data.decode("utf-8").removeprefix("\ufeff")
+    lines = text.splitlines()
+    cold = cold_path(path)
+    if lines and lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                cold |= bool(COLD_TIER.search("\n".join(lines[1:i])))
+                break
+    if cold and not include_cold:
+        return
+    # Plain prose needs no fence/comment parser. Both lanes retain original line numbers.
+    if (text.startswith("---") or any(mark in text for mark in ("`", "~~~", "<!--", "    ", "\t"))):
+        visible = markdown().iter_visible_lines(text)
+    else:
+        visible = ((i, line, False) for i, line in enumerate(lines, 1))
+    start, heading, body = 1, "", []
+    end = len(lines)
+    last_number = 0
+    for number, line, _ in visible:
+        match = HEADING.match(line)
+        heading_line = number
+        if match:
+            level, label = match[1], match[2] or ""
+            title = line.strip()
+        elif (body and number == last_number + 1 and SETEXT.fullmatch(line)
+              and body[-1].strip() and not body[-1].lstrip().startswith(("|", ">", "-", "#", "*", "+"))):
+            # Setext underline promotes the preceding contiguous paragraph to H1 or H2.
+            words = [body.pop()]
+            while body and body[-1].strip() and not body[-1].lstrip().startswith(("|", ">", "-", "#", "*", "+")):
+                words.append(body.pop())
+            heading_line -= len(words)
+            label = " ".join(w.strip() for w in reversed(words))
+            level = "#" if line.strip().startswith("=") else "##"
+            title = f"{level} {label}"
+        else:
+            if number > last_number + 1:
+                body.append("")  # skipped blocks interrupt inline code
+            body.append(line)
+            last_number = number
+            continue
+        if heading or any(body):
+            yield build_section(path, start, heading_line - 1, heading, cold, body)
+        if level == "##" and COLD_HEAD.fullmatch(label):
+            if not include_cold:
+                return
+            cold = True
+        heading, start, body = title, heading_line, []
+        last_number = number
+    if heading or any(body):
+        yield build_section(path, start, end, heading, cold, body)
+
+
+def parse_documents(documents, include_cold, errors):
+    result = []
+    for path, data in documents:
+        try:
+            result.extend(sections(path, data, include_cold))
+        except UnicodeError as exc:
+            errors.append(f"{path}: {exc}")
+    return result
+
+
+def build_index(root, args, errors):
+    documents = sources(root, args, errors)
+    if not args.index_cache:
+        return parse_documents(documents, args.include_cold, errors)
+
+    # Reauthorize and hash the complete selected input before reusing derived content.
+    # Metadata-only validation could reuse deleted, replaced or unreadable owner text.
+    import hashlib
+    import json
+    documents = sorted(documents)
+    digest = hashlib.sha256(bytes([args.include_cold]))
+    for path, data in documents:
+        digest.update(os.fsencode(path) + b"\0" + hashlib.sha256(data).digest())
+    key = digest.hexdigest().encode() + b"\n"
+    parent, name = os.path.split(args.index_cache)
+    with directory(root, parent) as fd:
+        try:
+            with regular_file(fd, name, CACHE_LIMIT) as (cache_fd, size):
+                info = os.fstat(cache_fd)
+                if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                    raise ValueError("existing cache must be private and owned by this user")
+                if os.read(cache_fd, len(CACHE_MAGIC)) != CACHE_MAGIC:
+                    raise ValueError("cache destination already contains another file")
+                if not errors and os.read(cache_fd, len(key)) == key:
+                    checksum = os.read(cache_fd, 32)
+                    payload = os.read(cache_fd, size + 1)
+                    if hashlib.sha256(payload).digest() == checksum:
+                        records = json.loads(payload)
+                        allowed = {path for path, _ in documents}
+                        result = [Section(*record) for record in records]
+                        if all(s.path in allowed for s in result):
+                            return result
+        except FileNotFoundError:
+            pass
+        result = parse_documents(documents, args.include_cold, errors)
+        if not errors:
+            encoded = json.dumps(result, ensure_ascii=True).encode()
+            payload = CACHE_MAGIC + key + hashlib.sha256(encoded).digest() + encoded
+            if len(payload) > CACHE_LIMIT:
+                raise ValueError("index exceeds cache size limit")
+            temp = f".ssot-search-{os.urandom(16).hex()}"
+            with os.fdopen(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+                                   0o600, dir_fd=fd), "wb") as stream:
+                try:
+                    stream.write(payload)
+                    stream.flush()
+                    os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
+                finally:
+                    try:
+                        os.unlink(temp, dir_fd=fd)
+                    except FileNotFoundError:
+                        pass
+    return result
+
+
+def excerpt(section, query, limit):
+    lines = section.text.splitlines()
+    if not lines:
+        return section.heading[:limit]
+    def relevance(line):
+        matched = len(query.intersection(tokens(line)))
+        return matched, bool(matched and not section.is_cold and active_row(line))
+
+    line = max(lines, key=relevance).strip()
+    if len(line) > limit:
+        hit = 0
+        for match in WORDS.finditer(line):
+            terms = query.intersection(word_tokens(match[0]))
+            if terms:
+                hit = match.start()
+                if not match[0].isascii():
+                    # One CJK run can span the entire line. Center the window on its matching characters.
+                    best = max(terms, key=lambda t: (len(t), -match[0].find(t)))
+                    hit += match[0].find(best)
+                break
+        offset = min(max(0, hit - limit // 4), len(line) - limit)
+        line = line[offset:offset + limit]
+    return line
+
+
+def rank(sections, query, args):
+    candidates, frequency, incoming = [], Counter(), defaultdict(set)
+    paths = {s.path for s in sections}
+    lengths = [sum(s.body.values()) + sum(s.title.values()) for s in sections]
+    average = (sum(lengths) / len(lengths) if lengths else 0) or 1
+    for s, length in zip(sections, lengths):
+        terms = sorted(t for t in query if t in s.body or t in s.title)
+        if terms:
+            frequency.update(terms)
+            candidates.append((s, length, terms))
+        for link in s.links:
+            target = link.partition("#")[0]
+            if target in paths and target != s.path:
+                incoming[target].add(s.path)
+    idf = {t: math.log1p((len(sections) - n + 0.5) / (n + 0.5)) for t, n in frequency.items()}
+    ranked = []
+    for s, length, terms in candidates:
+        norm = 1.5 * (0.25 + 0.75 * length / average)
+        score = 0
+        for t in terms:
+            body, title = s.body.get(t, 0), s.title.get(t, 0)
+            weighted = body + 2.5 * title + 0.8 * s.active.get(t, 0)
+            score += idf[t] * 2.5 * weighted / (norm + body + title)
+        count = len(incoming[s.path])
+        if not args.no_backlinks:
+            score *= 1 + 0.15 * math.log1p(count)
+        ranked.append((score, s, count))
+    ranked.sort(key=lambda hit: (-hit[0], hit[1].path, hit[1].start_line))
+    results = []
+    for index, (score, s, count) in enumerate(ranked[:args.top_k]):
+        related = []
+        if args.with_neighbors and index < 3:
+            related = [link for link in s.links if link.partition("#")[0] in paths]
+        results.append(dict(path=s.path, start_line=s.start_line, end_line=s.end_line,
+                            heading=s.heading, is_invariant_table=any(INV_ROW.match(line) for line in s.text.splitlines()),
+                            is_cold=s.is_cold,
+                            score=round(score, 6), backlinks=count, related=related,
+                            excerpt=excerpt(s, query, args.max_chars)))
+    return results
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=lambda prog: argparse.HelpFormatter(prog, width=88))
+    ap.add_argument("query", nargs="+", help="search terms (place before --paths)")
+    ap.add_argument("--root", default=".", help="authorized root (default: current directory)")
+    ap.add_argument("--paths", nargs="+", action="extend", help="only search these root-relative files/directories")
+    ap.add_argument("--exclude", action="append", default=[], help="prune a root-relative glob or basename (repeatable)")
+    ap.add_argument("--include-cold", action="store_true", help="also search archives and trailing history")
+    ap.add_argument("--no-backlinks", action="store_true", help="disable the inbound-link ranking multiplier")
+    ap.add_argument("--with-neighbors", "--expand-links", action="store_true", help="show scoped outgoing links for top three")
+    ap.add_argument("--index-cache", help="reuse/save parsed sections in this private root-relative file")
+    ap.add_argument("--top-k", type=int, default=5)
+    ap.add_argument("--max-chars", type=int, default=320)
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    query = set(tokens(" ".join(args.query)))
+    if not query or args.top_k <= 0 or args.max_chars <= 0:
+        ap.error("provide searchable terms and positive output limits")
+    if not all(hasattr(os, flag) for flag in ("O_NOFOLLOW", "O_DIRECTORY", "O_NONBLOCK")):
+        ap.error("POSIX descriptor confinement is required")
+    try:
+        args.exclude = [relative(p.removesuffix("/**") or ".") for p in args.exclude]
+        args.paths = [relative(p) for p in args.paths or ["."]]
+        if args.index_cache:
+            args.index_cache = relative(args.index_cache)
+            if args.index_cache == "." or args.index_cache.lower().endswith(".md"):
+                raise ValueError("cache must name a non-Markdown file")
+        # Check *every* prefix of an explicit source before opening even its first directory.
+        def denied(path):
+            while path:
+                if excluded(path, args):
+                    return True
+                path = os.path.dirname(path)
+            return excluded(".", args)
+        args.paths = [p for p in args.paths if not denied(p)]
+        if args.index_cache and denied(args.index_cache):
+            raise ValueError("cache destination is excluded")
+        if not args.root or ".." in args.root.split("/"):
+            raise ValueError("invalid root")
+        base = os.open("/" if os.path.isabs(args.root) else ".", os.O_RDONLY | os.O_DIRECTORY)
+    except (ValueError, OSError) as exc:
+        ap.error(safe(str(exc)))
+    errors = []
+    try:
+        with directory(base, args.root) as root:
+            try:
+                index = build_index(root, args, errors)
+            except (ValueError, OSError) as exc:
+                errors.append(f"index: {exc}")
+                index = []
+    except (ValueError, OSError) as exc:
+        ap.error(safe(f"invalid root: {exc}"))
+    finally:
+        os.close(base)
+    results = rank(index, query, args)
+    message = ""
+    if not results:
+        message = "no matches in readable portion of scope" if errors else "no matches in searched scope"
+    if args.json:
+        import json
+        print(json.dumps(dict(results=results, errors=sorted(errors), message=message), ensure_ascii=True))
+    else:
+        for i, hit in enumerate(results, 1):
+            tag = " [COLD]" if hit["is_cold"] else ""
+            print(safe("{i}. {path}:{start_line}-{end_line} [{heading}]{tag} "
+                       "(score={score:.2f}, links={backlinks})".format(i=i, tag=tag, **hit)))
+            print("   " + safe(hit["excerpt"]))
+            for link in hit["related"]:
+                print("   related -> " + safe(link))
+        if message:
+            print(message)
+        for error in sorted(errors):
+            print(safe(error), file=sys.stderr)
+    return 3 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
