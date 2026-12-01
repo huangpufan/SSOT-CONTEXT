@@ -402,6 +402,7 @@ class BenchmarkTest(unittest.TestCase):
         invocations = {
             'tests/benchmark/bootstrap.py': (False, lambda out: ['--case', 'shift', '--bundle', str(repo_root), '--output', str(out), '--run-models']),
             'tests/benchmark/catchup.py': (False, lambda out: ['--case', 'linked', '--bundle', str(repo_root), '--output', str(out), '--run-models']),
+            'tests/benchmark/context_arena.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/handoff.py': (True, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/holdout_suite.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/long_horizon.py': (False, lambda out: ['--output', str(out), '--run-models']),

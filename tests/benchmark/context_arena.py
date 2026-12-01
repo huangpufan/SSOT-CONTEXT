@@ -710,7 +710,7 @@ def main(argv=None):
     parser.add_argument('--scale', choices=scale.SCALES, type=int, default=150)
     parser.add_argument('--sharded', action='store_true')
     parser.add_argument('--repeats', type=int, default=1)
-    parser.add_argument('--model', choices=['gpt-6.1-terra'], default='gpt-6.1-terra')
+    parser.add_argument('--model', choices=['gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra'], default='gpt-6.1-terra')
     parser.add_argument('--reasoning', choices=['low', 'medium', 'high', 'xhigh'], default='medium')
     parser.add_argument('--timeout', '--cap', type=int, default=300)
     parser.add_argument('--max-workers', type=int, default=4)
