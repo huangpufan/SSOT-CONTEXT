@@ -61,6 +61,8 @@ jobs:
           python3 tests/test-claude-hook.py
           python3 tests/test-codex-hook.py
           python3 tests/test-session-audit.py
+          python3 tests/test-ssot-survey.py
+          python3 tests/test-ssot-shard.py
           python3 tests/test-release-notes.py
 
   mermaid-templates:

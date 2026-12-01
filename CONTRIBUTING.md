@@ -89,6 +89,8 @@ python3 tests/test-backlinks.py        # tools/ssot-backlinks.py working-tree ex
 python3 tests/test-claude-hook.py     # Claude hook tests
 python3 tests/test-codex-hook.py      # Codex hook tests
 python3 tests/test-session-audit.py   # offline session audit tests
+python3 tests/test-ssot-survey.py     # zero-token repository survey tests
+python3 tests/test-ssot-shard.py      # zero-token lossless register shard and compaction verifier tests
 python3 tests/test-release-notes.py   # release metadata and changelog extraction
 bash tests/test-installer-e2e.sh       # installer end to end
 python3 tests/test-installer-recovery.py # replacement faults, cancellation, locking and recovery
