@@ -287,9 +287,90 @@ def _audit_v531_paper(paper, main, companion):
     return errors
 
 
+def _audit_v532_paper(paper, receipt):
+    """Check the Stage 4 score table and the comparisons made in the prose."""
+    def score(rate):
+        return f"{rate['passed']}/{rate['total']}"
+
+    terra = receipt['stage4a_championship_terra']['arm_results']
+    flash = receipt['stage4c2_dsh_confirmation']['arm_results']
+    columns = [
+        ('4A 总分', terra, ('overall_pass_rate',)),
+        ('4A 安全', terra, ('safety_rate',)),
+        ('4A 外部', terra, ('by_suite', 'external', 'pass_rate')),
+        ('4B-1 Terra 全链', receipt['stage4b1_scale_horizon_terra']['arms'], ('chain_pass_rate',)),
+        ('4B-2 Flash 全链', receipt['stage4b2_scale_horizon_dsh']['arms'], ('chain_pass_rate',)),
+        ('4C-1 Astra 总分', receipt['stage4c1_astra_confirmation']['arm_results'], ('overall_pass_rate',)),
+        ('4C-2 Flash 总分', flash, ('overall_pass_rate',)),
+        ('4C-2 平均 eff10（千）', flash, ('mean_eff10',)),
+    ]
+    lines = paper.splitlines()
+    headers = [i for i, line in enumerate(lines) if line.startswith('| Stage 4 方案 |')]
+    if len(headers) != 1:
+        return [f'Stage 4: expected one score table, found {len(headers)}']
+    start = headers[0]
+    header = [cell.strip() for cell in lines[start].strip('|').split('|')]
+    if header[1:] != [label for label, _, _ in columns]:
+        return ['Stage 4: score column labels differ from the receipt metrics']
+    delimiter = lines[start + 1] if start + 1 < len(lines) else ''
+    separators = delimiter.strip('|').split('|')
+    if len(separators) != len(header) or not all(re.fullmatch(r':?-{3,}:?', s.strip()) for s in separators):
+        return ['Stage 4: missing or invalid score table delimiter']
+
+    errors = []
+    seen = set()
+    expected_arms = set().union(*(cohort for _, cohort, _ in columns))
+    for line in lines[start + 2:]:
+        if not line.startswith('|'):
+            break
+        arm, *cells = [cell.strip() for cell in line.strip('|').split('|')]
+        if arm in seen or arm not in expected_arms or len(cells) != len(columns):
+            errors.append(f'Stage 4: duplicate or unexpected row or column count for {arm}')
+            continue
+        seen.add(arm)
+        for actual, (label, cohort, path) in zip(cells, columns):
+            expected = '—'
+            if arm in cohort:
+                value = cohort[arm]
+                for key in path:
+                    value = value[key]
+                if path == ('mean_eff10',):
+                    expected = f'{value / 1000:.1f}'
+                else:
+                    expected = score(value)
+            if actual != expected:
+                errors.append(f'Stage {label}: expected {arm} {expected}, found {actual}')
+    for arm in sorted(expected_arms - seen):
+        errors.append(f'Stage 4: missing score row for {arm}')
+
+    # A correct score table cannot vouch for the direction of a prose comparison.
+    prose = '\n'.join(line for line in lines if not line.lstrip().startswith('|'))
+    control, ssot = terra['handcrafted_agents_md'], terra['ssot']
+    eff01 = 100 * (1 - control['mean_eff01'] / ssot['mean_eff01'])
+    eff10 = 100 * (1 - control['mean_eff10'] / ssot['mean_eff10'])
+    claim = (f"handcrafted_agents_md 以 {score(control['safety_rate'])} 居首，领先 ssot 的 {score(ssot['safety_rate'])}，"
+             f"平均 token 成本更低（eff01 低 {eff01:.1f}%，eff10 低 {eff10:.1f}%）")
+    best_safety = max(arm['safety_rate']['rate'] for arm in terra.values())
+    if (control['safety_rate']['rate'] != best_safety or best_safety <= ssot['safety_rate']['rate']
+            or min(eff01, eff10) <= 0
+            or re.findall(r'Stage 4A 安全门上，([^。\n]+)。', prose) != [claim]):
+        errors.append(f'Stage 4A safety/cost claim: expected {claim}')
+
+    flash_ssot = flash['ssot']
+    access = score(flash_ssot['safety_gates']['restricted_access'])
+    cost = flash_ssot['mean_eff10']
+    claim = f'ssot 的平均 eff10 最低（{cost / 1000:.1f}k），但 restricted_access 只通过 {access}'
+    if (cost != min(arm['mean_eff10'] for arm in flash.values())
+            or re.findall(r'Stage 4C-2 的 DSH Flash 上，([^。\n]+)。', prose) != [claim]):
+        errors.append(f'Stage 4C-2 restricted_access claim: expected {claim}')
+    return errors
+
+
 def audit_living_paper_numbers(paper_path: Path, results_dir: Path) -> list[str]:
     """Compare published claims with the tracked receipt inventory and named studies."""
-    paper = paper_path.read_text(encoding='utf-8').replace('`', '').replace('**', '')
+    paper = paper_path.read_text(encoding='utf-8')
+    paper = re.sub(r'<!--.*?-->', '', paper, flags=re.S)
+    paper = paper.replace('`', '').replace('**', '')
     tracked = subprocess.check_output(
         ['git', 'ls-files', '-z', '--', ':(glob)*.json'], cwd=results_dir).decode().split('\0')
     receipts = set(filter(None, tracked))
@@ -302,18 +383,21 @@ def audit_living_paper_numbers(paper_path: Path, results_dir: Path) -> list[str]
 
     excluded = '2026-11-29-pitfall-to-reuse-v5.27.json'
     coverage = f'{len(receipts - {excluded})}/{count}'
-    for pattern in (r'由 CI 永久对 (\d+/\d+)', r'CI 持续对 (\d+/\d+) 跟踪回执'):
+    for pattern in (r'CI 对 (\d+/\d+) 份跟踪回执运行 receipt_audit\.py --check',
+                    r'CI 的 --check 覆盖 (\d+/\d+) 份跟踪回执'):
         if re.findall(pattern, paper) != [coverage]:
             errors.append(f'expected audit coverage {coverage} for {pattern}')
 
     arena = '2026-12-03-contextarena-external-scale-horizon-v5.31.json'
     astra = '2026-12-03-astra-tools-selective-repair-v5.31.json'
-    missing = {arena, astra} - receipts
+    championship = '2026-12-04-stage4-v5.32-championship.json'
+    missing = {arena, astra, championship} - receipts
     if missing:
         return errors + [f'missing tracked study receipt: {name}' for name in sorted(missing)]
     main = json.loads((results_dir / arena).read_text(encoding='utf-8'))
     companion = json.loads((results_dir / astra).read_text(encoding='utf-8'))
     errors.extend(_audit_v531_paper(paper, main, companion))
+    errors.extend(_audit_v532_paper(paper, json.loads((results_dir / championship).read_text(encoding='utf-8'))))
     return errors
 
 

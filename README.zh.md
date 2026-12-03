@@ -207,7 +207,7 @@ curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/instal
 
 ## 诚实边界
 
-- **v5.30–v5.31 实测。** ContextArena 设置了 12 个开源方案与对照组。在 Terra 的七组比较中，SSOT 单用和搭配搜索均通过 105/120 例。外部来源测试集用 SHA-256 封存 9 题，最初 8 题的演化前基线为 0/8。`scale_horizon` 在 150 个文件的仓库中检验跨班次交接。[技术论文](./paper/LIVING-PAPER.md) · [基准结果](./tests/benchmark/README.md)
+- **v5.32 实测。** 快速安装带上 CLI 后，SSOT 在 Terra 上通过 52/60 例。手写一份 `AGENTS.md` 以更低的 token 成本通过 51/60 例，过的安全门更多。两者在 Terra 的完整交接链上都只通过 1/4。[Stage 4 研究](./docs/2026-12-04-stage4-championship-handcrafted-control-and-v5.32.md) · [技术论文](./paper/LIVING-PAPER.md) · [基准结果](./tests/benchmark/README.md)
 - **不后台采集，也不替代宿主权限。** Skill 只在 Agent 加载并看到输入时发挥作用；它无法删除触及不到的副本（Git 历史、备份、服务商日志），也无法绕过宿主的文件访问控制。
 - **纯提示词路径的遵守上限。** 仅靠提示词无法在所有宿主上保证 100% 触发收尾检查，也不会自动同步各 Git worktree 中复制的指令块或入库的技能副本——对硬门禁有要求时，请配合 `--sync-block`、全局或软链接安装、主题分片以及可选的零 token Git / Claude / Codex 钩子（[真实会话审计](./docs/2026-11-24-real-session-stage5-audit.md)）。
 - **决策权与受限来源边界。** 换人接手依项目决策权保留前后归属与唯一旧理由（[决策证据](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)）；受限来源支持仅元数据撤回（[来源集成](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)）以及使用 `--owners` 限定文件范围的机械检查（[受限检查](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)）。

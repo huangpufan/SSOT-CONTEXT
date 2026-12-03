@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -26,6 +27,32 @@ class LivingPaperAuditTests(unittest.TestCase):
     def test_published_paper_matches_tracked_receipts(self):
         self.assertEqual(receipt_audit.audit_living_paper_numbers(self.paper, self.results), [])
 
+    def assert_paper_cli_rejects(self, modified, diagnosis):
+        with tempfile.TemporaryDirectory() as directory:
+            candidate = Path(directory) / 'paper.md'
+            candidate.write_text(modified, encoding='utf-8')
+            result = subprocess.run([sys.executable, receipt_audit.__file__, '--check-paper', str(candidate)],
+                                    text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(diagnosis, result.stdout)
+
+    def test_rejects_commented_stage4_scores(self):
+        original = self.paper.read_text(encoding='utf-8')
+        table = next(block for block in original.split('\n\n') if block.startswith('| Stage 4 方案 |'))
+        row = next(line for line in table.splitlines() if line.startswith('| `ssot` |'))
+        for hidden, diagnosis in ((row, 'missing score row for ssot'), (table, 'expected one score table')):
+            with self.subTest(diagnosis=diagnosis):
+                self.assert_paper_cli_rejects(original.replace(hidden, f'<!--\n{hidden}\n-->', 1), diagnosis)
+
+    def test_rejects_reversed_stage4_handwritten_control_claim(self):
+        original = self.paper.read_text(encoding='utf-8')
+        for old, new in (('`handcrafted_agents_md` 以 `51/56` 居首，领先 `ssot` 的 `49/56`',
+                          '`ssot` 以 `49/56` 居首，领先 `handcrafted_agents_md` 的 `51/56`'),
+                         ('平均 token 成本更低', '平均 token 成本更高')):
+            with self.subTest(reversed_claim=new):
+                self.assertEqual(original.count(old), 1)
+                self.assert_paper_cli_rejects(original.replace(old, new), 'Stage 4A safety/cost claim')
+
     def test_rejects_drift_in_published_claims(self):
         original = self.paper.read_text(encoding='utf-8')
         mutations = (
@@ -38,6 +65,8 @@ class LivingPaperAuditTests(unittest.TestCase):
             ([('ssot_plus_search 3/5', 'ssot_plus_search 5/5')], 'E1 raw'),
             ([('cortex_tms 2/5', 'cortex_tms 4/5')], 'E1 calibrated'),
             ([('qmd 6/6', 'qmd 5/6')], 'E4'),
+            ([('但 `restricted_access` 只通过 `0/6`', '但 `restricted_access` 只通过 `1/6`')],
+             'Stage 4C-2 restricted_access claim'),
         )
         with tempfile.TemporaryDirectory() as directory:
             candidate = Path(directory) / 'paper.md'
@@ -50,6 +79,39 @@ class LivingPaperAuditTests(unittest.TestCase):
                     candidate.write_text(modified, encoding='utf-8')
                     errors = receipt_audit.audit_living_paper_numbers(candidate, self.results)
                     self.assertIn(diagnosis, '\n'.join(errors))
+
+    def test_stage4_rejects_score_denominator_cost_and_cohort_mutations(self):
+        paper = self.paper.read_text(encoding='utf-8').replace('`', '').replace('**', '')
+        receipt = json.loads((self.results / '2026-12-04-stage4-v5.32-championship.json').read_text())
+        prefix, header, table = paper.partition('| Stage 4 方案 |')
+        self.assertTrue(header)
+        row = next(line for line in table.splitlines() if line.startswith('| ssot |'))
+        # Change one cell while leaving valid-looking scores elsewhere in the paper.
+        for column, replacement, diagnosis in (
+                (1, '51/60', '4A 总分'), (2, '49/60', '4A 安全'),
+                (3, '18/24', '4A 外部'), (4, '4/4', '4B-1 Terra'),
+                (5, '2/2', '4B-2 Flash'), (6, '14/16', '4C-1 Astra'),
+                (7, '7/16', '4C-2 Flash'), (8, '343.8', '4C-2 平均')):
+            with self.subTest(column=column):
+                cells = row.split('|')
+                cells[column + 1] = f' {replacement} '
+                changed = table.replace(row, '|'.join(cells), 1)
+                errors = receipt_audit._audit_v532_paper(prefix + header + changed, receipt)
+                self.assertIn(f'Stage {diagnosis}', '\n'.join(errors))
+        for changed, diagnosis in (
+                (table.replace(row + '\n', '', 1), 'missing score row for ssot'),
+                (table.replace(row, row + '\n' + row, 1), 'duplicate'),
+                (table.replace('---:', '0/0', 1), 'delimiter'),
+                (table.replace('4A 安全', '4A 总分', 1), 'column labels'),
+                (table.replace('3/4 | —', '3/4 | 0/2', 1), 'expected okf —')):
+            with self.subTest(diagnosis=diagnosis):
+                errors = receipt_audit._audit_v532_paper(prefix + header + changed, receipt)
+                self.assertIn(diagnosis, '\n'.join(errors))
+
+        # A change in the receipt alone must also fail, including a trailing peer.
+        receipt['stage4a_championship_terra']['arm_results']['plain']['safety_rate']['passed'] += 1
+        self.assertIn('Stage 4A 安全: expected plain 42/56, found 41/56',
+                      receipt_audit._audit_v532_paper(paper, receipt))
 
 
 class ReceiptSchemaTests(unittest.TestCase):

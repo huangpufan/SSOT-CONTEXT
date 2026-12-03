@@ -2,11 +2,12 @@ name: ci
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 jobs:
   syntax:
+    # Keep the full matrix on main pushes and pull requests.
+    if: &full_ci github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     name: shell and Python syntax
     strategy:
       matrix:
@@ -27,6 +28,7 @@ jobs:
         run: python3 -m py_compile skills/*/assets/scripts/*.py tools/*.py tools/ssot tests/*.py tests/benchmark/*.py tests/context/*.py
 
   shellcheck:
+    if: *full_ci
     name: shellcheck
     timeout-minutes: 25
     runs-on: ubuntu-latest
@@ -38,6 +40,7 @@ jobs:
         run: shellcheck -S warning -e SC2034 install.sh tests/*.sh tools/*.sh
 
   checker:
+    if: *full_ci
     name: ssot-check regression tests
     strategy:
       matrix:
@@ -77,7 +80,8 @@ jobs:
           python3 tests/test-ssot-shard.py
           python3 tests/test-ssot-merge-driver.py
           python3 tests/test-release-notes.py
-      - name: Audit tracked benchmark receipts (integrity gate)
+      - &receipt_audit
+        name: Audit tracked benchmark receipts (integrity gate)
         run: |
           for f in tests/benchmark/results/*.json; do
             case "$(basename "$f")" in
@@ -85,8 +89,17 @@ jobs:
             esac
             python3 tests/benchmark/receipt_audit.py "$f" --check >/dev/null
           done
+          python3 tests/benchmark/receipt_audit.py --check-paper paper/LIVING-PAPER.md
+
+  push-receipt-audit:
+    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - *receipt_audit
 
   mermaid-templates:
+    if: *full_ci
     name: parse template diagrams
     timeout-minutes: 25
     runs-on: ubuntu-latest
@@ -101,6 +114,7 @@ jobs:
         run: node tests/test-mermaid-templates.mjs "$RUNNER_TEMP/ssot-mermaid/node_modules"
 
   bundle-shape:
+    if: *full_ci
     name: bundle shape, links, and budgets
     strategy:
       matrix:
@@ -120,6 +134,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/tests/test-bundle-shape.sh"
 
   installer-e2e:
+    if: *full_ci
     name: installer end-to-end
     strategy:
       matrix:
