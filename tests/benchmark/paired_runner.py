@@ -810,7 +810,7 @@ def cold_reads(run_dir, summary):
 def install_and_wire(repo: Path, bundle: Path, meta: dict, host: str, log_dir: Path) -> dict:
     spec = DEFAULT_HOST_SPEC[host]
     cmd = [
-        "bash", str(bundle / "install.sh"),
+        bench_run.bash_binary(), str(bundle / "install.sh"),
         "--quickstart",
         "--agent", spec["agent"],
         "--scope", "project",
@@ -860,8 +860,8 @@ def install_and_wire(repo: Path, bundle: Path, meta: dict, host: str, log_dir: P
 
 def prepare(args: argparse.Namespace) -> dict:
     root = args.output.resolve()
-    if root.exists() or not any(root.is_relative_to(Path(p).resolve()) for p in ("/tmp", "/var/tmp")):
-        raise ValueError("Use a new output directory under /tmp or /var/tmp")
+    if root.exists() or not bench_run.is_temporary_output(root):
+        raise ValueError("Use a new output directory under /tmp or /var/tmp, or the system temporary directory")
     if not args.baseline:
         raise ValueError("--baseline is required")
     mode = "paired" if args.candidate else "probe"
@@ -976,6 +976,7 @@ def _run_one_turn(
     plan: dict,
 ) -> dict:
     if host == "dsh":
+        bench_run.require_masked_workspace(repo)
         return dsh_transport.execute_turn(
             run_dir,
             repo,

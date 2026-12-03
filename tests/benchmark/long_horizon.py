@@ -47,6 +47,7 @@ if str(HERE) not in sys.path:
 import economics
 import engine
 import paired_runner as PR
+import run as bench_run
 
 save = PR.save
 load = PR.load
@@ -117,7 +118,7 @@ def install_and_wire(repo, bundle, meta, host, log_dir, arm='candidate'):
         # directories to DSH's discovery directory. Never rewrite skill text.
         legacy_dsh = host == 'dsh' and not re.search(r'^dsh\t', script, re.M)
         install_agent = 'codex' if legacy_dsh else spec['agent']
-        cmd = ['bash', str(installer), *flags, '--agent', install_agent, '--scope', 'project', '--lang', meta['lang']]
+        cmd = [bench_run.bash_binary(), str(installer), *flags, '--agent', install_agent, '--scope', 'project', '--lang', meta['lang']]
         proc = subprocess.run(cmd, cwd=repo, env={**os.environ, 'SOURCE_DIR': str(bundle)},
                               capture_output=True, text=True, timeout=40)
         save(log_dir / 'installation.json', {'returncode': proc.returncode,
@@ -472,9 +473,8 @@ def harness_hashes(extra=()):
 
 def prepare_suite(args, suite, builders, calibration, extra=()):
     root = args.output.resolve()
-    if root.exists() or not any(root.is_relative_to(p.resolve()) and root != p.resolve()
-                                for p in (Path('/tmp'), Path('/var/tmp'))):
-        raise ValueError('Choose a new output directory under /tmp or /var/tmp')
+    if root.exists() or not bench_run.is_temporary_output(root):
+        raise ValueError('Choose a new output directory under /tmp or /var/tmp, or the system temporary directory')
     if args.repeats < 1 or args.workers < 1 or args.cap < 1:
         raise ValueError('repeats, workers and cap must be positive')
     host = args.host
@@ -725,6 +725,7 @@ def run_one_turn(root, directory, repo, bundle, prompt, plan, *, read_only=False
     # concurrent writers. Only the workspace bind changes; receipts remain writable.
     import types
     transport = PR.dsh_transport
+    bench_run.require_masked_workspace(repo)
     original = transport.isolated_bwrap_command
     def ro_command(*args, **kwargs):
         cmd = original(*args, **kwargs)

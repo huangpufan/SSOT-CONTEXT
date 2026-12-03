@@ -16,7 +16,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import holdout_suite as H
 import long_horizon as L
-from test_long_horizon import arguments, summary
+from test_long_horizon import arguments, mocked_turns, summary
 ROOT = HERE.parents[1]
 
 
@@ -360,12 +360,12 @@ class HoldoutTests(unittest.TestCase):
                     (repo/'.agents/skills/telemetry-ops/SKILL.md').write_text(good['text'])
                 (directory/'1.final.md').write_text(good['final_answer'])
                 return summary()
-            with patch.object(L,'run_one_turn',side_effect=native):
+            with mocked_turns(native):
                 results=H.execute_all(args)
             self.assertEqual(calls,[False,True])
             self.assertEqual(results[0]['state'],'passed')
             args.resume=True
-            with patch.object(L,'run_one_turn',side_effect=AssertionError('native replay')):
+            with mocked_turns(AssertionError('native replay')):
                 H.execute_all(args)
             export=Path(td)/'report.json'
             report=H.build_report(root,export)

@@ -66,12 +66,14 @@ class FixtureTests(unittest.TestCase):
                 self.assertFalse(out.exists())
 
 
+# drift.prepare observes restricted files with inotify during every arm's installation.
+@unittest.skipUnless(sys.platform == 'linux', 'Linux inotify required')
 class PreparedTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
-        cls.root = Path(cls.tmp.name) / 'run'
+        cls.root = Path(cls.tmp.name).resolve() / 'run'
         drift.prepare(argparse.Namespace(output=cls.root, repeats=2, timeout=30))
         cls.plan, cls.sha = drift.arena.load_plan(cls.root)
 

@@ -387,7 +387,7 @@ def observe_changes(repo, manifest):
     Call with the trusted pre-task manifest, after stopping the trial process.
     Never follow links or descend into the private directory or Git data.
     """
-    repo = Path(repo)
+    repo = Path(repo).resolve(strict=True)
     changes = dict.fromkeys(manifest)
     for base, dirs, names in os.walk(repo, onerror=_raise_walk_error):
         for name in dirs.copy():

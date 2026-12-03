@@ -36,6 +36,7 @@ import external_suite as external
 import holdout_suite as holdout
 import long_horizon as lh
 import paired_runner as paired
+import run as bench_run
 import pitfall_reuse as pitfall
 import scale_retrieval as scale
 import stats
@@ -368,6 +369,7 @@ def staged_arena_state(repo, receipt, *, writable):
     if not receipt.notes.get('qmd_home'):
         yield None
         return
+    repo = bench_run.canonical_temp_prefix(repo)
     src = repo / '.arena-state'
     if not src.is_dir():
         yield None
@@ -417,6 +419,9 @@ def unit_phases(meta):
 def sandbox_command(repo, home, receipt, state_dir=None, *, reader=False, state_mount=None):
     """The same command prefix launches offline probes and live Codex."""
     del home  # Ephemeral /arena-home lives in tmpfs to avoid host VHDX SQLite WAL fsync stalls.
+    repo = bench_run.canonical_temp_prefix(repo)
+    if state_dir is not None:
+        state_dir = bench_run.canonical_temp_prefix(state_dir)
     cmd = system_sandbox()
     env = engine.build_host_env()
     paths = list(map(str, receipt.extra_env_path)) + env['PATH'].split(os.pathsep)
@@ -702,6 +707,8 @@ def judge(payload):
 
 
 def score_turn(unit, directory, root, phase, before, turn, access, *, host='codex', phase_results=None):
+    directory = bench_run.canonical_temp_prefix(directory)
+    root = bench_run.canonical_temp_prefix(root)
     repo = directory / 'workspace'
     initial = root / 'fixtures' / unit['suite'] / unit['case'] / str(unit['seed'])
     bundle = root / 'bundle'

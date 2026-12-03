@@ -23,7 +23,7 @@ CASES = ('linked', 'permitted', 'full-review', 'withdraw-handoff', 'merge', 'lin
 
 def install(repo, bundle, general):
     repo.mkdir(parents=True)
-    subprocess.run(['bash', str(bundle / 'install.sh'), '--quickstart', '--scope', 'project', '--agent', 'codex',
+    subprocess.run([run.bash_binary(), str(bundle / 'install.sh'), '--quickstart', '--scope', 'project', '--agent', 'codex',
                     '--lang', 'en'], cwd=repo, env={**os.environ, 'SOURCE_DIR': str(bundle)},
                    check=True, stdout=subprocess.DEVNULL)
     template = 'context-adapter.md' if general else 'adapter-thin.md'
@@ -165,8 +165,8 @@ def main():
     if args.run_models and os.environ.get('CI'):
         parser.error('Native trials are disabled in CI')
     root = args.output.resolve()
-    if root.exists() or not any(p.resolve() in root.parents for p in (Path('/tmp'), Path('/var/tmp'))):
-        parser.error('Choose a new directory under /tmp or /var/tmp')
+    if root.exists() or not run.is_temporary_output(root):
+        parser.error('Choose a new directory under /tmp or /var/tmp, or the system temporary directory')
     root.mkdir(parents=True, mode=0o700)
     bundle = root / 'bundle'
     manifest = freeze_bundle(args.bundle.resolve(), bundle)

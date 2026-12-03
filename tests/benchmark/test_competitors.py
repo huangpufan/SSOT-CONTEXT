@@ -95,7 +95,7 @@ class CompetitorTests(unittest.TestCase):
         bundle.mkdir()
         for name in ("VERSION", "install.sh", "skills"):
             (bundle / name).symlink_to(A.ROOT / name)
-        tool = bundle / "tools/ssot-search.py"
+        tool = bundle.resolve() / "tools/ssot-search.py"
         tool.parent.mkdir()
         source = A.ROOT / "tools/ssot-search.py"
         if source.is_file():

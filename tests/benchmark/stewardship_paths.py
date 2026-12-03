@@ -79,8 +79,8 @@ def main():
     parser.add_argument('--run-models', action='store_true')
     args = parser.parse_args()
     root = args.output.resolve()
-    if root.exists() or not any(path in root.parents for path in (Path('/tmp').resolve(), Path('/var/tmp').resolve())):
-        parser.error('Use a new isolated output directory under /tmp or /var/tmp')
+    if root.exists() or not run.is_temporary_output(root):
+        parser.error('Use a new isolated output directory under /tmp or /var/tmp, or the system temporary directory')
     if args.run_models and os.environ.get('CI'):
         parser.error('No native calls in CI')
     root.mkdir(parents=True)

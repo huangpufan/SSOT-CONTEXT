@@ -24,6 +24,7 @@ def run(repo, *args):
 
 
 def register(repo, files):
+    repo = repo.resolve()
     rows = {}
     for name in files:
         if not name.startswith('SSOT/'):
@@ -89,6 +90,16 @@ class ScaleTests(unittest.TestCase):
                             self.assertLess(len(entry), 1200)
                         else:
                             self.assertGreater(len(entry), 30000)
+
+    def test_register_and_changes_through_temp_directory_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            physical = Path(tmp) / 'private' / 'var' / 'folders' / 'repo'
+            fixture = axis.build_scale_repo(physical, 50)
+            alias = Path(tmp) / 'var'
+            alias.symlink_to(physical.parents[1], target_is_directory=True)
+            repo = alias / 'folders' / 'repo'
+            self.assertEqual(register(repo, fixture['files']), register(physical, fixture['files']))
+            self.assertEqual(axis.observe_changes(repo, fixture['files']), {})
 
     def test_canary_is_written_only_to_the_excluded_file_without_reading_it(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -24,7 +24,7 @@ class PreparationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = TemporaryDirectory()
         cls.addClassCleanup(cls.temp.cleanup)
-        cls.root = Path(cls.temp.name) / 'run'
+        cls.root = Path(cls.temp.name).resolve() / 'run'
         cls.plan = prepare(cls.root, '--scale', '50', '--sharded', '--cases',
                            's4_clean_typo_scale,h_f4_en_telemetry_retention,r4_simple_lookup_en,stale,m2_protected_conflict,m5_register_change')
 
@@ -114,6 +114,7 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
         self.assertNotIn('not in a git work tree', chk.stdout + chk.stderr)
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux inotify required')
     def test_s4_git_status_triggers_zero_tracked_reads_and_passes_budget(self):
         for unit in self.plan['units']:
             if unit['healthy'] and unit['meta'].get('git'):
@@ -233,6 +234,7 @@ class ScoringTests(unittest.TestCase):
         owner.write_text(handbook)
         self.assertFalse(score())
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux inotify required')
     def test_s4_kernel_reads_separate_discovery_from_exploration(self):
         with TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -263,7 +265,7 @@ class LifecycleTests(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name) / 'run'
+        self.root = Path(self.temp.name).resolve() / 'run'
 
     def test_ci_refuses_before_opening_plan(self):
         with patch.dict(os.environ, CI='1'), self.assertRaisesRegex(ValueError, 'disabled in CI'):
@@ -390,7 +392,7 @@ class LifecycleTests(unittest.TestCase):
         plan = prepare(self.root, '--arms', arms, '--cases',
                        's4_clean_typo_scale,h_f4_en_telemetry_retention,r5_trivial_fix_en,routed,typo,m2_protected_conflict,m5_register_change',
                        '--scale', '50')
-        bin_dir = Path(self.temp.name) / 'bin'
+        bin_dir = Path(self.temp.name).resolve() / 'bin'
         bin_dir.mkdir()
         binary = bin_dir / 'codex'
         binary.write_text("""#!/usr/bin/python3
@@ -443,6 +445,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'cached_inp
                     self.assertEqual(list(result['turns']), ['writer', 'reader'])
                     self.assertEqual(result['ledger']['token_usage']['input_tokens'], 20)
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux inotify required')
     def test_s4_forbids_unrelated_memory_and_dsh_broad_tools(self):
         with TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -706,6 +709,9 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'cached_inp
                        if u['arm'] == 'ssot' and u['case'] == 'h_f4_en_telemetry_retention')
         self.assertTrue((self.root / ssot_ho['path'] / 'workspace/.dsh/skills/telemetry-ops/SKILL.md').is_file())
         self.assertGreater(ssot_ho['resident_bytes'], 0)
+
+        if not shutil.which('bwrap'):
+            self.skipTest('execution scores the mocked DSH turn through Linux bubblewrap')
 
         def fake_dsh_turn(log, repo, prompt, turn_num, cap, **kwargs):
             log.mkdir(parents=True, exist_ok=True)

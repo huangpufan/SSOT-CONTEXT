@@ -15,9 +15,13 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import traceback
 
-import cases
+if __package__:
+    from . import cases
+else:
+    import cases
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("transport", HERE.parent / "run-performance-trials.py")
@@ -26,6 +30,51 @@ SPEC.loader.exec_module(transport)
 PRIMARY_METRICS = ("seconds", "input_tokens", "output_tokens")
 DIAGNOSTIC_METRICS = ("cached_input_tokens", "uncached_input_tokens", "tool_items", "tool_output_bytes")
 METRICS = PRIMARY_METRICS + DIAGNOSTIC_METRICS
+
+
+def bash_binary():
+    override = os.environ.get('SSOT_TEST_BASH')
+    if override:
+        return override
+    for path in ('/opt/homebrew/bin/bash', '/usr/local/bin/bash'):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return 'bash'  # install.sh verifies the required major version.
+
+
+def canonical_temp_prefix(path):
+    """Resolve the host temp directory alias, preserving symlinks below it for validation."""
+    path = Path(path).absolute()
+    for root in (Path(tempfile.gettempdir()), Path('/tmp'), Path('/var/tmp')):
+        if path.is_relative_to(root):
+            return root.resolve() / path.relative_to(root)
+    return path
+
+
+def is_temporary_output(output):
+    path = Path(output).resolve()
+    system_roots = {Path('/tmp').resolve(), Path('/var/tmp').resolve()}
+    temp = Path(tempfile.gettempdir()).resolve()
+    # tempfile falls back to the working directory if no temp location is usable.
+    configured = (os.environ.get(key) for key in ('TMPDIR', 'TEMP', 'TMP'))
+    if temp != Path('/') and (temp != Path.cwd().resolve() or
+                              any(value and Path(value).resolve() == temp for value in configured)):
+        system_roots.add(temp)
+    if sys.platform == 'darwin':
+        system_roots.update((Path('/private/tmp'), Path('/private/var/tmp')))
+    protected = (Path.home().resolve(), HERE.parents[1])
+    if path in system_roots or any(path.is_relative_to(root) for root in protected):
+        return False
+    return any(root in path.parents for root in system_roots)
+
+
+def require_masked_workspace(repo):
+    """The Linux transports bind / read-only, then mask these host directories."""
+    if sys.platform != 'linux':
+        return
+    path = Path(repo).resolve()
+    if not any(path.is_relative_to(root) for root in ('/tmp', '/var/tmp', '/home', '/root', '/dev')):
+        raise ValueError('Live trials require a workspace under a masked host directory such as /tmp or /var/tmp')
 
 
 def save(path, value):
@@ -49,8 +98,8 @@ def prepare(args):
     if getattr(args, 'arms', None) or getattr(args, 'installed', False) or getattr(args, 'workers', 1) > 1:
         return prepare_installed(args)
     root = args.output.resolve()
-    if not any(root.is_relative_to(p.resolve()) for p in (Path("/tmp"), Path("/var/tmp"))):
-        raise ValueError("Use an output under /tmp or /var/tmp; isolation hides these roots")
+    if not is_temporary_output(root):
+        raise ValueError("Use an output under /tmp or /var/tmp, or the system temporary directory")
     if root.exists():
         raise ValueError("Use a new output directory; plans and evidence are never overwritten")
     if args.comparison == "protocol" and not args.baseline:
@@ -111,6 +160,7 @@ def prepare(args):
 
 def isolated_command(repo, bundle, home):
     """Hide sibling runs, host projects, history and answer sources from the subject."""
+    require_masked_workspace(repo)
     home.mkdir(exist_ok=True)
     command = ["bwrap", "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/",
                "--tmpfs", "/home", "--tmpfs", "/root", "--tmpfs", "/var/tmp", "--tmpfs", "/tmp",
@@ -477,7 +527,7 @@ def wire_reading_fixture(repo, bundle, arm, log_dir):
               'Workspace entry: `SSOT/README.md`.\n\n')
     block = ''
     if arm != 'plain':
-        command = ['bash', str(bundle / 'install.sh'), '--quickstart', '--agent', 'codex',
+        command = [bash_binary(), str(bundle / 'install.sh'), '--quickstart', '--agent', 'codex',
                    '--scope', 'project', '--lang', 'en']
         proc = subprocess.run(command, cwd=repo, env={**os.environ, 'SOURCE_DIR': str(bundle)},
                               capture_output=True, text=True, timeout=40)
@@ -501,8 +551,8 @@ def wire_reading_fixture(repo, bundle, arm, log_dir):
 def prepare_installed(args):
     import engine
     root = args.output.resolve()
-    if root.exists() or not any(root.is_relative_to(Path(p).resolve()) for p in ('/tmp', '/var/tmp')):
-        raise ValueError('Use a new output directory under /tmp or /var/tmp')
+    if root.exists() or not is_temporary_output(root):
+        raise ValueError('Use a new output directory under /tmp or /var/tmp, or the system temporary directory')
     arms = list(getattr(args, 'arms', None) or ['baseline', 'candidate'])
     if not arms or len(set(arms)) != len(arms):
         raise ValueError('Choose each arm once')

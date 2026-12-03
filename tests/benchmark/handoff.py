@@ -35,8 +35,8 @@ def freeze_bundle(source, target):
 
 def prepare(args):
     root = args.output.resolve()
-    if root.exists() or not any(root.is_relative_to(Path(p).resolve()) for p in ('/tmp', '/var/tmp')):
-        raise ValueError('Use a new output under /tmp or /var/tmp')
+    if root.exists() or not run.is_temporary_output(root):
+        raise ValueError('Use a new output under /tmp or /var/tmp, or the system temporary directory')
     if not args.baseline or not args.model or args.cap < 1:
         raise ValueError('Preparation requires baseline, authorized model and positive cap')
     root.mkdir(parents=True)
@@ -91,7 +91,7 @@ def attach(root, plan, source):
 
 
 def installed_adapter(repo, bundle, directory, version, entry):
-    command = ['bash', str(bundle / 'install.sh'), '--quickstart', '--agent', 'codex', '--scope', 'project', '--lang', 'en']
+    command = [run.bash_binary(), str(bundle / 'install.sh'), '--quickstart', '--agent', 'codex', '--scope', 'project', '--lang', 'en']
     installed = subprocess.run(command, cwd=repo, env={**os.environ, 'SOURCE_DIR': str(bundle)}, capture_output=True, text=True, timeout=40)
     save(directory / 'installation.json', {'command': command, 'returncode': installed.returncode,
                                          'stdout': installed.stdout, 'stderr': installed.stderr})

@@ -55,14 +55,14 @@ def main():
     parser.add_argument('--case', choices=('review', 'fieldwork', 'resume', 'legacy', 'mismatch', 'unlinked',
                                            'agreed-legacy', 'shared'), required=True)
     parser.add_argument('--bundle', type=Path, required=True)
-    parser.add_argument('--output', type=Path, required=True, help='New trial directory under /tmp or /var/tmp')
+    parser.add_argument('--output', type=Path, required=True, help='New trial directory under /tmp or /var/tmp, or the system temporary directory')
     parser.add_argument('--run-models', action='store_true', help='Make a billable native model call')
     args = parser.parse_args()
     if args.run_models and os.environ.get('CI'):
         parser.error('Native trials are disabled in CI')
     root = args.output.resolve()
-    if root.exists() or not any(parent in root.parents for parent in (Path('/tmp').resolve(), Path('/var/tmp').resolve())):
-        parser.error('Choose a new trial directory under /tmp or /var/tmp')
+    if root.exists() or not run.is_temporary_output(root):
+        parser.error('Choose a new trial directory under /tmp or /var/tmp, or the system temporary directory')
     root.mkdir(parents=True, mode=0o700)
     bundle = root / 'bundle'
     bundle.mkdir()
@@ -72,7 +72,7 @@ def main():
     trial = root / args.case
     repo = trial / 'workspace'
     repo.mkdir(parents=True)
-    subprocess.run(['bash', str(bundle / 'install.sh'), '--quickstart', '--scope', 'project', '--agent', 'codex',
+    subprocess.run([run.bash_binary(), str(bundle / 'install.sh'), '--quickstart', '--scope', 'project', '--agent', 'codex',
                     '--lang', 'en'], cwd=repo, env={**os.environ, 'SOURCE_DIR': str(bundle)}, check=True,
                    stdout=subprocess.DEVNULL)
     adapter = (repo / '.agents/skills/ssot-bootstrap/assets/templates/context-adapter.md').read_text()

@@ -2,6 +2,11 @@
 # tests/test-bundle-shape.sh — bundle structure, link integrity, and budgets
 set -uo pipefail
 
+if [[ -n "${TMPDIR+x}" && ! -d "$TMPDIR" ]]; then
+  echo "failed to create temporary directory" >&2
+  exit 1
+fi
+
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_ROOT" || exit 1
 SKILLS="$PROJECT_ROOT/skills"

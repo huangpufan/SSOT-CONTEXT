@@ -11,22 +11,24 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
+    timeout-minutes: 25
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Install bash 4+ (macOS)
         if: runner.os == 'macOS'
-        run: brew install bash
+        run: |
+          brew install bash
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
       - name: bash -n
         run: |
-          BASH_BIN=bash
-          [[ "${{ runner.os }}" == "macOS" ]] && BASH_BIN=/opt/homebrew/bin/bash
-          for f in install.sh tests/*.sh tools/*.sh; do "$BASH_BIN" -n "$f"; done
+          for f in install.sh tests/*.sh tools/*.sh; do bash -n "$f"; done
       - name: Python compile
         run: python3 -m py_compile skills/*/assets/scripts/*.py tools/*.py tools/ssot tests/*.py tests/benchmark/*.py tests/context/*.py
 
   shellcheck:
     name: shellcheck
+    timeout-minutes: 25
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,9 +42,15 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
+    timeout-minutes: 25
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install bash 4+ (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install bash
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
       - name: Run checker tests
         run: python3 tests/test-ssot-check.py
       - name: Run benchmark self-tests (no model calls)
@@ -80,6 +88,7 @@ jobs:
 
   mermaid-templates:
     name: parse template diagrams
+    timeout-minutes: 25
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,38 +105,35 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
+    timeout-minutes: 25
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Install bash 4+ (macOS)
         if: runner.os == 'macOS'
-        run: brew install bash
+        run: |
+          brew install bash
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
       - name: Run bundle shape tests from outside the checkout
         run: |
           cd "$RUNNER_TEMP"
-          if [[ "${{ runner.os }}" == "macOS" ]]; then
-            /opt/homebrew/bin/bash "$GITHUB_WORKSPACE/tests/test-bundle-shape.sh"
-          else
-            bash "$GITHUB_WORKSPACE/tests/test-bundle-shape.sh"
-          fi
+          bash "$GITHUB_WORKSPACE/tests/test-bundle-shape.sh"
 
   installer-e2e:
     name: installer end-to-end
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
+    timeout-minutes: 25
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Install bash 4+ (macOS)
         if: runner.os == 'macOS'
-        run: brew install bash
+        run: |
+          brew install bash
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
       - name: Run installer e2e
         run: |
-          if [[ "${{ runner.os }}" == "macOS" ]]; then
-            /opt/homebrew/bin/bash tests/test-installer-e2e.sh
-            SSOT_TEST_BASH=/opt/homebrew/bin/bash python3 tests/test-installer-recovery.py
-          else
-            bash tests/test-installer-e2e.sh
-            python3 tests/test-installer-recovery.py
-          fi
+          bash tests/test-installer-e2e.sh
+          SSOT_TEST_BASH="$(command -v bash)" python3 tests/test-installer-recovery.py

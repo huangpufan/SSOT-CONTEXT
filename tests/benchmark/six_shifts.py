@@ -20,8 +20,8 @@ def main():
     parser.add_argument('--run-models', action='store_true', help='Run six billable shifts and a cold history question')
     args = parser.parse_args()
     root = args.output.resolve()
-    if root.exists() or not any(base.resolve() in root.parents for base in (Path('/tmp'), Path('/var/tmp'))):
-        parser.error('Choose a new directory under /tmp or /var/tmp')
+    if root.exists() or not run.is_temporary_output(root):
+        parser.error('Choose a new directory under /tmp or /var/tmp, or the system temporary directory')
     if args.run_models and os.environ.get('CI'):
         parser.error('Native trials are disabled in CI')
     case = json.loads(FIXTURE.read_text())

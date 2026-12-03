@@ -24,8 +24,9 @@ from .base import BaseAdapter, InstallReceipt
 if __package__ == "competitors":
     import dsh_transport
     import economics
+    import run
 else:
-    from .. import dsh_transport, economics
+    from .. import dsh_transport, economics, run
 
 ROOT = Path(__file__).resolve().parents[3]
 HOST_SKILLS = {"codex": ".agents/skills", "dsh": ".dsh/skills"}
@@ -166,7 +167,9 @@ class Adapter(BaseAdapter):
             raise ValueError(f"Missing workspace entry: {entry}")
         skills = HOST_SKILLS[host]
         receipt.notes.update(entry=meta["entry"], restricted_dirs=list(map(str, ws.denied)))
-        log_dir = log_dir.absolute()
+        log_dir = run.canonical_temp_prefix(log_dir)
+        if state_dir is not None:
+            state_dir = run.canonical_temp_prefix(state_dir)
         if log_dir.is_relative_to(ws.repo):
             ws.path(log_dir.relative_to(ws.repo))
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -239,7 +242,7 @@ class SSOT(Adapter):
         bundle = bundle.resolve()
         receipt.pinned_ref = (bundle / "VERSION").read_text().strip()
         host = next(h for h, path in HOST_SKILLS.items() if path == skills)
-        output = command(["bash", bundle / "install.sh", "--quickstart", "--agent", host,
+        output = command([run.bash_binary(), bundle / "install.sh", "--quickstart", "--agent", host,
                           "--scope", "project", "--lang", meta["lang"]], stage,
                          env={**cli_env(receipt, stage), "SOURCE_DIR": str(bundle)})
         (log_dir / "installation.log").write_text(output)
@@ -536,8 +539,8 @@ class QMD(LocalCLI):
         # The runner masks host /tmp and /home. Only the workspace is guaranteed
         # writable to both the installer and the native search process.
         home = ws.repo / ".arena-qmd-home"
-        if state_dir is not None and state_dir.absolute().is_relative_to(ws.repo):
-            home = state_dir.absolute() / "qmd-home"
+        if state_dir is not None and state_dir.is_relative_to(ws.repo):
+            home = state_dir / "qmd-home"
         rel = home.relative_to(ws.repo)
         ws.private_directory(rel)
         masks = ["**/*.md"]

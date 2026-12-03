@@ -495,7 +495,7 @@ class InstalledReadingBenchmarkTests(unittest.TestCase):
     def test_installed_scheduler_runs_mock_native_turns_and_resumes_without_replay(self):
         source = Path(run.__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td) / 'installed'
+            root = Path(td).resolve() / 'installed'
             args = Namespace(output=root, comparison='protocol', baseline=source, candidate=source,
                 repeats=1, documents=0, cap=30, seed=7, cases=['routed'], model=run.transport.MODEL,
                 arms=['plain', 'baseline'], installed=True, workers=2, resume=False, max_attempts=2,
@@ -522,9 +522,13 @@ class InstalledReadingBenchmarkTests(unittest.TestCase):
                     tree_changed_paths=['shipping.py'])
                 run.save(directory / '1.summary.json', summary)
                 return summary
-            with patch.dict(run.os.environ, {'CI': ''}), patch.object(run, 'HERE', root / 'harness/benchmark'), \
+            # Version preflight still resolves a host executable on a clean runner.
+            (Path(td) / 'codex').symlink_to(run.shutil.which('true'))
+            with patch.dict(run.os.environ, PATH=td + run.os.pathsep + run.os.environ['PATH']), patch.object(run, 'HERE', root / 'harness/benchmark'), \
                     patch.object(run, 'isolated_command', return_value=['true']), \
                     patch.object(run.transport, 'execute_turn', side_effect=fake) as native:
+                run.os.environ.pop('CI', None)
+                run.os.environ.pop('GITHUB_ACTIONS', None)
                 first = run.run_models(args)
                 self.assertEqual(native.call_count, 2)
                 self.assertTrue(all(r['state'] == 'passed' for r in first['records']))

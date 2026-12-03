@@ -148,6 +148,7 @@ class FixtureAndNeutralityTests(unittest.TestCase):
         self.assertEqual(chk.returncode, 1, 'ssot-check must detect unauthorized within-shift INV-01 mutation')
         self.assertIn('INV-01', chk.stdout)
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux inotify required')
     def test_rebuild_orphan_git_avoids_racy_git_inotify_reads(self):
         repo = self.root / 'racy-git-check'
         sh.build_scale_horizon_repo(repo, layout='neutral', seed=1)
@@ -352,7 +353,7 @@ class TwelveAdapterMultiShiftTests(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = TemporaryDirectory()
         cls.addClassCleanup(_clean_tmp, cls.tmp)
-        cls.root = Path(cls.tmp.name) / 'prepared'
+        cls.root = Path(cls.tmp.name).resolve() / 'prepared'
         rc = sh.main([
             '--prepare', '--output', str(cls.root), '--layout', 'sharded',
             '--shifts', '8', '--arms', 'all', '--repeats', '1',

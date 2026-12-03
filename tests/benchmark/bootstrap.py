@@ -90,14 +90,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=READERS, required=True)
     parser.add_argument("--bundle", type=Path, required=True, help="Checkout of the protocol under test")
-    parser.add_argument("--output", type=Path, required=True, help="New isolated directory under /tmp or /var/tmp")
+    parser.add_argument("--output", type=Path, required=True, help="New isolated directory under /tmp or /var/tmp, or the system temporary directory")
     parser.add_argument("--run-models", action="store_true", help="Run the billable writer and reader after preparation")
     args = parser.parse_args()
     if args.run_models and os.environ.get("CI"):
         parser.error("Native trials are disabled in CI")
     root = args.output.resolve()
-    if not any(base in root.parents for base in (Path("/tmp").resolve(), Path("/var/tmp").resolve())):
-        parser.error("The isolation harness requires an output under /tmp or /var/tmp")
+    if not run.is_temporary_output(root):
+        parser.error("The isolation harness requires an output under /tmp or /var/tmp, or the system temporary directory")
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     bundle = root / "bundle"
     bundle.mkdir()
@@ -107,7 +107,7 @@ def main():
     workspace = root / "writer/workspace"
     workspace.mkdir(parents=True)
     fixture(workspace, args.case)
-    subprocess.run(["bash", str(bundle / "install.sh"), "--quickstart", "--agent", "codex", "--scope", "project",
+    subprocess.run([run.bash_binary(), str(bundle / "install.sh"), "--quickstart", "--agent", "codex", "--scope", "project",
                     "--lang", "en"], env={**os.environ, "SOURCE_DIR": str(bundle)}, cwd=workspace, check=True,
                    stdout=subprocess.DEVNULL)
     adapter = (workspace / ".agents/skills/ssot-bootstrap/assets/templates/adapter-thin.md").read_text()

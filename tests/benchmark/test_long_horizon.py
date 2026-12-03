@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline contracts: actual installs plus simulated native execution, never models."""
+from contextlib import contextmanager
 import copy
 import io
 import json
@@ -22,6 +23,14 @@ import long_horizon as L
 ROOT = HERE.parents[1]
 
 
+@contextmanager
+def mocked_turns(side_effect):
+    with patch.object(L, 'run_one_turn', side_effect=side_effect), patch.dict(os.environ):
+        os.environ.pop('CI', None)
+        os.environ.pop('GITHUB_ACTIONS', None)
+        yield
+
+
 def arguments(root, **kwargs):
     values = dict(output=root, baseline=None, candidate=None, bundle_v513=None, host='codex',
                   model=None, provider=None, reasoning=None, cap=20, cases=None, arms=['plain'],
@@ -42,6 +51,21 @@ def summary(plain=True, **overrides):
 
 
 class LongHorizonTests(unittest.TestCase):
+    def test_darwin_temp_root_accepts_new_child_and_excludes_other_locations(self):
+        tmp = Path('/private/var/folders/ab/runner/T')
+        with patch.object(sys, 'platform', 'darwin'), patch.object(tempfile, 'gettempdir', return_value=str(tmp)):
+            self.assertTrue(L.bench_run.is_temporary_output(tmp / 'run'))
+            for path in (tmp, tmp.parent / 'other', Path.home() / 'run', ROOT / 'run'):
+                self.assertFalse(L.bench_run.is_temporary_output(path), path)
+
+    def test_custom_temp_root_for_preparation_and_live_workspace_boundary(self):
+        temp = Path('/opt/benchmark-system-temp')
+        with patch.object(sys, 'platform', 'linux'), patch.object(tempfile, 'gettempdir', return_value=str(temp)):
+            self.assertTrue(L.bench_run.is_temporary_output(temp / 'new-output'))
+            self.assertFalse(L.bench_run.is_temporary_output(temp.parent / 'other'))
+            with self.assertRaisesRegex(ValueError, 'masked host directory'):
+                L.bench_run.require_masked_workspace(temp / 'new-output/workspace')
+
     def test_chain_shapes_and_no_git_format5(self):
         self.assertEqual(set(L.CHAINS), {'f4_software_12', 'f5_ops_zh_12'})
         with tempfile.TemporaryDirectory() as td:
@@ -395,11 +419,11 @@ class LongHorizonTests(unittest.TestCase):
                     answer = L.sample_for('f4_software_12', k, reader=True)['final_answer']
                 (directory/'1.final.md').write_text(answer)
                 return summary()
-            with patch.object(L, 'run_one_turn', side_effect=native):
+            with mocked_turns(native):
                 L.execute_all(args)
             self.assertEqual(seen, list(range(1,13)))
             args.resume = True
-            with patch.object(L, 'run_one_turn', side_effect=AssertionError('resume replayed a sealed shift')):
+            with mocked_turns(AssertionError('resume replayed a sealed shift')):
                 L.execute_all(args)
             report = L.build_report(root, Path(td)/'sanitized.json')
             points = report['trajectories'][0]['points']
@@ -422,11 +446,11 @@ class LongHorizonTests(unittest.TestCase):
                 count.append(k)
                 (directory/'1.final.md').write_text('incomplete')
                 return summary(completed=False, timed_out=True)
-            with patch.object(L, 'run_one_turn', side_effect=native):
+            with mocked_turns(native):
                 L.execute_all(args)
             self.assertEqual(count,[1])
             args.resume=True
-            with patch.object(L, 'run_one_turn', side_effect=native):
+            with mocked_turns(native):
                 L.execute_all(args)
             self.assertEqual(count,[1,1])
             result = L.load(root/'chains/f4_software_12/plain/seed-1/shift-01/result.json')
