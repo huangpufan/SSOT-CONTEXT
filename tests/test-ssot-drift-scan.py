@@ -141,7 +141,7 @@ class DriftScan(unittest.TestCase):
         self.write('restricted/secret.md', 'unread')
         self.write('package.json', '{"scripts":{}}')
         mod = runpy.run_path(str(CLI))
-        with closing(mod['survey'].Tree(self.root)) as tree:
+        with closing(mod['survey'].Tree.from_scan_root(self.root)) as tree:
             scope = mod['impact'].Corpus(tree, [])
             native = os.open
             def audited(path, *args, **kwargs):
@@ -254,6 +254,8 @@ class DriftScan(unittest.TestCase):
 
     def test_symlink_and_restricted_subtree(self):
         self.repo('[link](via/outer.md) [excluded](../restricted/never.md)\n')
+        alias = self.root.parent / 'parent alias'
+        alias.symlink_to(self.root.parent, target_is_directory=True)
         outside = Path(self.temp.name) / 'outside'
         outside.mkdir()
         (outside / 'outer.md').write_text('## SENTINEL\n' + 'x' * 6600)
@@ -264,6 +266,7 @@ class DriftScan(unittest.TestCase):
         self.write('SSOT/withheld/bloat.md', '## SENTINEL\n' + 'x' * 6600)
         self.write('.agents/skills/private/SKILL.md', 'SENTINEL')
         self.commit('guard: restricted file')
+        self.root = alias / self.root.name
         report = self.report('--exclude', 'restricted', '--exclude', 'SSOT/withheld',
                              '--exclude', '.agents/skills/private')
         self.assertEqual(report['coverage']['owners_read'], 1)

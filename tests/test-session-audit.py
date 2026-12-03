@@ -129,7 +129,7 @@ class SessionAuditPrivacyRegression(unittest.TestCase):
         archive = self.root / 'bad.zstd'
         archive.write_bytes(b'invalid ' + CANARIES[0].encode())
         link = self.root / 'link'
-        link.symlink_to(bad)
+        link.symlink_to(self.write('valid-log', [meta(), ctx()]))
         for fmt in ('json', 'text'):
             for path, host in ((bad, 'codex'), (self.root / 'missing', 'codex'),
                                (self.root, 'codex'), (link, 'codex'), (archive, 'dsh')):
@@ -139,6 +139,16 @@ class SessionAuditPrivacyRegression(unittest.TestCase):
                     self.assertEqual(data['files_unreadable_or_malformed'], 1)
                 else:
                     self.assertIn('files_unreadable_or_malformed: 1', data)
+
+    def test_audit_through_directory_alias(self):
+        (self.root / 'logs').mkdir()
+        path = self.write('logs/session', [meta(), ctx()])
+        alias = self.root / 'archive'
+        alias.symlink_to(path.parent, target_is_directory=True)
+        proc, data = self.run_audit(alias / path.name, path)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(data['eligible_sessions'], 1)
+        self.assertEqual(data['files_unique'], 1)
 
     def test_session_audit_dsh_capabilities_and_no_writes(self):
         events = [{'type': 'session', 'id': CANARIES[-1]},

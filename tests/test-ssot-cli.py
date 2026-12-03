@@ -17,7 +17,7 @@ class Cli(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.home = self.root / 'home'
         self.home.mkdir()
         self.work = self.root / 'project'

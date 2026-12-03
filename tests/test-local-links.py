@@ -14,7 +14,7 @@ class LocalLinks(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.source = self.root / 'source'
         self.base = self.root / 'consumer/skills'
         self.backups = self.root / 'backups'
@@ -190,7 +190,7 @@ class LocalLinks(unittest.TestCase):
 
         def intercept_first(path, *args, **kwargs):
             nonlocal checked_concurrent
-            if not checked_concurrent and path.parent == base:
+            if not checked_concurrent and path.parent.resolve() == base:
                 checked_concurrent = True
                 self.assertTrue(lock_file.is_file(), '.ssot-skill-lock must be held during apply()')
                 # Concurrent install.sh on the same base must be rejected by the lock.

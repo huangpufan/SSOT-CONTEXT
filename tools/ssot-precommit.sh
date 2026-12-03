@@ -90,6 +90,11 @@ ssot_resolve_path() (
       [[ -n "$link" ]] || return 1
       if [[ "$link" == /* ]]; then base=""; fi
       pending="$link/$pending"
+    elif [[ "$mode" == lexical && "$component" == "${REPO_ROOT_REAL##*/}" &&
+            "$base/" != "$REPO_ROOT_REAL/"* && "${base:-/}" -ef "${REPO_ROOT_REAL%/*}/" ]]; then
+      # An OS alias may lead to the worktree's parent. Keep the path inside
+      # the worktree lexical so Git sees the names actually in its index.
+      base="$REPO_ROOT_REAL"
     else
       base="$base/$component"
       if [[ "$mode" == physical && -d "$base" ]]; then

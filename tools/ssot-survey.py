@@ -35,6 +35,12 @@ class Tree:
             raise
         self.gaps = []
 
+    @classmethod
+    def from_scan_root(cls, root):
+        """Allow aliases above an explicit scan root. Pin the root and its contents no-follow."""
+        parent, name = os.path.split(os.path.abspath(root))
+        return cls(os.path.join(os.path.realpath(parent, strict=True), name))
+
     def close(self):
         os.close(self.fd)
 

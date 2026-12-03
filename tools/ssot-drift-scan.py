@@ -583,7 +583,7 @@ def main():
         excluded = ['/'.join(survey.Tree.parts(p.rstrip('/'))) for p in args.exclude]
         if args.entry:
             survey.Tree.parts(args.entry)
-        with closing(survey.Tree(args.root or args.directory or '.')) as tree:
+        with closing(survey.Tree.from_scan_root(args.root or args.directory or '.')) as tree:
             os.fchdir(tree.fd)
             scope = (impact.Corpus if args.commands or args.commands_only else Scope)(tree, excluded)
             if args.entry and not scope.permits(args.entry):

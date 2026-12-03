@@ -18,7 +18,7 @@ class Impact(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name) / 'repo'
         self.put('CONTEXT.md', '---\nssot_format: 5\n---\n')
 
     def put(self, path, value):
@@ -124,6 +124,9 @@ class Impact(unittest.TestCase):
         (self.root / 'src/a.py').unlink()
         (self.root / 'src/a.py').symlink_to(self.root / 'src/b.py')
         os.mkfifo(self.root / 'src/fifo.py')
+        alias = self.root.parent / 'parent alias'
+        alias.symlink_to(self.root.parent, target_is_directory=True)
+        self.root = alias / self.root.name
         partial = json.loads(self.cli('--symbol', 'mark', code=3))
         self.assertEqual([r['path'] for r in partial['results']], ['src/b.py'])
         self.assertEqual(len(partial['gaps']), 2)
@@ -131,7 +134,7 @@ class Impact(unittest.TestCase):
     def test_replacement_between_selection_and_open(self):
         self.put('ops.md', 'ok')
         secret = self.put('restricted/doc.md', 'protected')
-        with closing(IMPACT['survey'].Tree(self.root)) as tree:
+        with closing(IMPACT['survey'].Tree.from_scan_root(self.root)) as tree:
             scope = IMPACT['Corpus'](tree, [])
             self.assertEqual(scope.collect(['ops.md'], lambda p: True), {'ops.md'})
             (self.root / 'ops.md').unlink()

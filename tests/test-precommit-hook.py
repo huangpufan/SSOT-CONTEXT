@@ -447,7 +447,10 @@ class PrecommitHookTest(unittest.TestCase):
         (self.repo / "docs/api.md").write_text("# API\n\n## Retries\n\nUnstaged.\n", encoding="utf-8")
 
         # 1. Absolute SSOT_DIR inside repo must block tampered confirmed invariant (never silent exit 0).
-        res_abs = self.git("commit", "-m", "abs ssot dir", env={**self.env, "SSOT_DIR": str(self.repo / "SSOT")})
+        alias = self.repo.parent / "parent alias"
+        alias.symlink_to(self.repo.parent, target_is_directory=True)
+        res_abs = self.git("commit", "-m", "abs ssot dir",
+                           env={**self.env, "SSOT_DIR": str(alias / self.repo.name / "SSOT")})
         self.assertEqual(res_abs.returncode, 1, res_abs.stdout + res_abs.stderr)
         self.assertIn("confirmed invariant INV-01 changed its rule", res_abs.stdout + res_abs.stderr)
 
@@ -461,6 +464,14 @@ class PrecommitHookTest(unittest.TestCase):
                                     env={**self.env, "SSOT_DIR": str(self.home)}, capture_output=True, text=True)
         self.assertEqual(direct_out.returncode, 2, direct_out.stdout + direct_out.stderr)
         self.assertIn("outside repository root", direct_out.stderr)
+
+        # A link outside the repository pointing straight at SSOT has no Git pathspec.
+        outside_link = self.home / "entry"
+        outside_link.symlink_to(self.repo / "SSOT", target_is_directory=True)
+        direct_link = subprocess.run([str(self.standalone)], cwd=self.repo,
+                                     env={**self.env, "SSOT_DIR": str(outside_link)}, capture_output=True, text=True)
+        self.assertEqual(direct_link.returncode, 2, direct_link.stderr)
+        self.assertIn("outside repository root", direct_link.stderr)
 
         # 4. Clean edit with SSOT_DIR=SSOT/README.md passes.
         readme.write_text(orig + "\nExtra note.\n", encoding="utf-8")

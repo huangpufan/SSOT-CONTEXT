@@ -23,18 +23,19 @@ REASONS = ('unreadable_or_malformed', 'missing_session_id', 'conflicting_session
 
 
 def open_regular(path):
-    # No component may be a symlink; opening relative to verified directory FDs
-    # also avoids a check/open race and blocking on special files.
+    # The caller selects the log's directory, which may have an OS alias.
+    # Pin its physical components and open the original leaf without following it.
     if not hasattr(os, 'O_NOFOLLOW'):
         raise OSError('unsupported')
-    parts = os.path.abspath(path).split(os.sep)[1:]
+    parent, name = os.path.split(os.path.abspath(path))
+    parts = os.path.realpath(parent, strict=True).split(os.sep)
     fd = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        for part in parts[:-1]:
+        for part in filter(None, parts):
             nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = nxt
-        leaf = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        leaf = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
         if not stat.S_ISREG(os.fstat(leaf).st_mode):
             os.close(leaf)
             raise OSError('not regular')

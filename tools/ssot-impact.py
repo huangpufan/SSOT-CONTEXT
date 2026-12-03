@@ -462,7 +462,7 @@ def main(argv=None):
                      *([args.entry] if args.entry else []), *([query] if kind == 'path' else [])]:
             survey.Tree.parts(path)
         args.source = ['' if p == '.' else p for p in args.source]
-        with closing(survey.Tree(args.root)) as tree:
+        with closing(survey.Tree.from_scan_root(args.root)) as tree:
             scope = Corpus(tree, args.exclude)
             result = analyze(scope, args, kind, query)
     except (OSError, ValueError) as exc:
