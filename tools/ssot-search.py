@@ -29,13 +29,15 @@ CJK = "\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af\u3040-\u30ff\uac00-\ud7a3
 WORDS = re.compile(rf"[a-zA-Z]+(?:-[a-zA-Z0-9]+)*|[0-9]+|[{CJK}]+")
 CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[A-Z]+")
 SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
-HEADING = re.compile(r"^ {0,3}(#{1,4})(?:[ \t]+(.*?)|$)(?:\s+#+)?\s*$")
-COLD_HEAD = re.compile(r"^(?:history\s*\(cold\)|历史记录\s*（冷读）)$", re.I)
+HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?)|$)(?:\s+#+)?\s*$")
+COLD_HEAD = re.compile(r"^(?:(?:history|archive)\s*[(（]\s*cold\s*[)）]|(?:历史记录|历史归档)\s*[(（]\s*冷读\s*[)）])(?:\s*[:：—-].*)?$", re.I)
 INV_ROW = re.compile(r"^\s*\|\s*`?INV-[\w-]+\b", re.I)
 TABLE_DIVIDER = re.compile(r"\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*")
 CELL_BOUNDARY = re.compile(r"(?<!\\)\|")
 CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
-Section = namedtuple("Section", "path start_line end_line heading is_cold text body title active links is_register")
+HUB_FRONT = re.compile(r"""^(?:ssot_format|ssot_register):\s*\S+""", re.I | re.M)
+ROOT_ENTRIES = {"readme.md", "context.md"}
+Section = namedtuple("Section", "path start_line end_line heading is_cold text body title active links is_register is_hub")
 
 
 def safe(text):
@@ -81,9 +83,10 @@ def tokens(text):
 # Query-time alternatives for common engineering vocabulary. These are related
 # search terms, not interchangeable policy claims. Indexes contain only source terms.
 EXPANSION_WEIGHT = 0.35
+AUTHORITY_EXPANSION_WEIGHT = 0.70
 SYNONYMS = {}
 for group in (
-    "duplicate dedup deduplicate deduplication idempotent idempotency replay",
+    "duplicate dedup deduplicate deduplication idempotent idempotency replay repeat repeated redeliver redelivery",
     "account tenant customer",
     "rate quota limit throttle throttling burst",
     "timeout deadline expiry expiration ttl",
@@ -278,7 +281,7 @@ def section_links(path, heading, lines, text):
     return list(dict.fromkeys(links))
 
 
-def build_section(path, start, end, heading, cold, lines, *, row=False, register=False):
+def build_section(path, start, end, heading, cold, lines, *, row=False, register=False, hub=False):
     text = "\n".join(lines).strip()
     active = {}
     if not cold and "|" in text:
@@ -290,10 +293,10 @@ def build_section(path, start, end, heading, cold, lines, *, row=False, register
     title = "" if row else heading
     return Section(path, start, end, heading, cold, text, counts(text),
                    counts(title), active, section_links(path, title, lines, text),
-                   register or any(INV_ROW.match(line) for line in lines))
+                   register or any(INV_ROW.match(line) for line in lines), hub)
 
 
-def passages(path, start, end, heading, cold, numbered):
+def passages(path, start, end, heading, cold, numbered, *, hub=False):
     """Keep prose sections intact and give each table row its own location and links."""
     first = 0
     in_table = register = False
@@ -302,7 +305,7 @@ def passages(path, start, end, heading, cold, numbered):
             in_table = False
             continue
         if in_table and CELL_BOUNDARY.search(line):
-            yield build_section(path, number, number, heading, cold, [line], row=True, register=register)
+            yield build_section(path, number, number, heading, cold, [line], row=True, register=register, hub=hub)
             first = i + 1
             continue
         in_table = False
@@ -314,36 +317,71 @@ def passages(path, start, end, heading, cold, numbered):
                 register = {"id", "rule", "status"} <= labels or {"id", "规则", "状态"} <= labels
                 in_table = True
                 yield build_section(path, start if not first else numbered[first][0], number,
-                                    heading, cold, [s for _, s in numbered[first:i + 1]])
+                                    heading, cold, [s for _, s in numbered[first:i + 1]], hub=hub)
                 first = i + 1
     tail = [s for _, s in numbered[first:]]
     if not first or any(s.strip() for s in tail):
-        yield build_section(path, start if not first else numbered[first][0], end, heading, cold, tail)
+        yield build_section(path, start if not first else numbered[first][0], end, heading, cold, tail, hub=hub)
 
 
 COLD_TIER = re.compile(r"""^ssot_tier:\s*["']?cold["']?\s*(?:#.*)?$""", re.I | re.M)
+
+
+def visible_with_markers(text, parser):
+    """Expose a standalone marker only where Markdown treats it as a comment."""
+    marker = re.compile(r"^( {0,3})(<!--\s*ssot:cold\s*-->)[ \t]*$", re.I | re.M)
+    candidates = {n for n, line in enumerate(text.splitlines(), 1) if marker.fullmatch(line)}
+    if not candidates:
+        yield from parser.iter_visible_lines(text)
+        return
+    # Preserve the real comment terminator and line count, including inside a
+    # surrounding comment. The prefix is visible only outside a skipped block.
+    marked = marker.sub(r"\1SSOT_BOUNDARY\2", text)
+    visible = list(parser.iter_visible_lines(marked))
+    ticks = 0
+    for index, (number, line, interrupted) in enumerate(visible):
+        if interrupted:
+            ticks = 0
+        if number in candidates and line.strip() == "SSOT_BOUNDARY":
+            line = "" if ticks else None
+        elif "`" in line:
+            _, ticks = parser.scan_inline_links(line, ticks, visible, index)
+        yield number, line, interrupted
 
 
 def sections(path, data, include_cold):
     text = data.decode("utf-8").removeprefix("\ufeff")
     lines = text.splitlines()
     cold = cold_path(path)
+    parts = path.lower().split("/")
+    hub = (parts[0] == "ssot") or (len(parts) == 1 and parts[0] in ROOT_ENTRIES)
     if lines and lines[0].strip() == "---":
         for i in range(1, len(lines)):
             if lines[i].strip() == "---":
-                cold |= bool(COLD_TIER.search("\n".join(lines[1:i])))
+                fm = "\n".join(lines[1:i])
+                cold |= bool(COLD_TIER.search(fm))
+                hub |= bool(HUB_FRONT.search(fm))
                 break
     if cold and not include_cold:
         return
     # Plain prose needs no fence/comment parser. Both lanes retain original line numbers.
     if (text.startswith("---") or any(mark in text for mark in ("`", "~~~", "<!--", "    ", "\t"))):
-        visible = markdown().iter_visible_lines(text)
+        visible = (visible_with_markers(text, markdown()) if "ssot:cold" in text.lower()
+                   else markdown().iter_visible_lines(text))
     else:
         visible = ((i, line, False) for i, line in enumerate(lines, 1))
     start, heading, body = 1, "", []
     end = len(lines)
     last_number = 0
     for number, line, _ in visible:
+        if line is None:
+            if heading or any(s for _, s in body):
+                yield from passages(path, start, number - 1, heading, cold, body, hub=hub)
+            if not include_cold:
+                return
+            heading, start, body, cold = "", number + 1, [], True
+            last_number = number
+            continue
         match = HEADING.match(line)
         heading_line = number
         if match:
@@ -366,15 +404,15 @@ def sections(path, data, include_cold):
             last_number = number
             continue
         if heading or any(s for _, s in body):
-            yield from passages(path, start, heading_line - 1, heading, cold, body)
-        if level == "##" and COLD_HEAD.fullmatch(label):
+            yield from passages(path, start, heading_line - 1, heading, cold, body, hub=hub)
+        if len(level) >= 2 and COLD_HEAD.fullmatch(label):
             if not include_cold:
                 return
             cold = True
         heading, start, body = title, heading_line, []
         last_number = number
     if heading or any(s for _, s in body):
-        yield from passages(path, start, end, heading, cold, body)
+        yield from passages(path, start, end, heading, cold, body, hub=hub)
 
 
 def parse_documents(documents, include_cold, errors):
@@ -397,8 +435,8 @@ def build_index(root, args, errors):
     import hashlib
     import json
     documents = sorted(documents)
-    # Keep recognizing existing private index files, but rebuild pre-row records.
-    digest = hashlib.sha256(b"row-passages-v2" + bytes([args.include_cold]))
+    # Keep recognizing existing private index files, but rebuild older records.
+    digest = hashlib.sha256(b"row-passages-v5" + bytes([args.include_cold]))
     for path, data in documents:
         digest.update(os.fsencode(path) + b"\0" + hashlib.sha256(data).digest())
     key = digest.hexdigest().encode() + b"\n"
@@ -483,8 +521,42 @@ def excerpt(section, query, expanded, limit):
     return line
 
 
+def heading_slug(heading):
+    label = re.sub(r"^#{1,6}\s+", "", heading).strip().lower()
+    label = re.sub(r"[^\w\s-]", "", label, flags=re.U)
+    return re.sub(r"\s+", "-", label).strip("-")
+
+
+def neighbor_preview(section, limit=140):
+    first = next((ln.strip() for ln in section.text.splitlines() if ln.strip()), "")
+    head = section.heading.strip()
+    combined = f"{head}: {first}" if head and first and head != first else (first or head)
+    if len(combined) > limit:
+        combined = combined[:limit - 1].rstrip() + "…"
+    return combined
+
+
+def build_previews(sections):
+    by_path, fallback_path, by_anchor = {}, {}, {}
+    for s in sections:
+        if s.is_cold:
+            continue
+        if s.text and s.path not in by_path:
+            by_path[s.path] = neighbor_preview(s)
+        elif s.heading and s.path not in fallback_path:
+            fallback_path[s.path] = neighbor_preview(s)
+        if s.heading:
+            slug = heading_slug(s.heading)
+            if slug and (s.path, slug) not in by_anchor:
+                by_anchor[(s.path, slug)] = neighbor_preview(s)
+    for path, preview in fallback_path.items():
+        by_path.setdefault(path, preview)
+    return by_path, by_anchor
+
+
 def rank(sections, query, args):
     candidates, frequency, incoming = [], Counter(), defaultdict(set)
+    authority_owners, register_owners = set(), set()
     alternatives = {} if args.no_expand else {t: SYNONYMS[t] - query for t in sorted(query) if t in SYNONYMS}
     expanded = set().union(*alternatives.values())
     searchable = query | expanded
@@ -500,13 +572,27 @@ def rank(sections, query, args):
             target = link.partition("#")[0]
             if target in paths and target != s.path:
                 incoming[target].add(s.path)
+                if not s.is_cold and s.is_hub:
+                    authority_owners.add(target)
+                if not s.is_cold and s.is_register:
+                    register_owners.add(target)
     idf = {t: math.log1p((len(sections) - n + 0.5) / (n + 0.5)) for t, n in frequency.items()}
     scored = []
     weakest_exact = {}
+    weakest_linked_exact = {}
     for s, length, terms in candidates:
         norm = 1.5 * (0.25 + 0.75 * length / average)
         count = len(incoming[s.path])
-        boost = 1 if args.no_backlinks else 1 + 0.15 * math.log1p(count)
+        is_reg_owner = not s.is_cold and not s.is_hub and s.path in register_owners
+        is_auth_owner = not s.is_cold and not s.is_hub and s.path in authority_owners
+        if args.no_backlinks:
+            boost = 1
+        else:
+            boost = 1 + 0.15 * math.log1p(count)
+            if is_reg_owner:
+                boost *= 1.55
+            elif is_auth_owner:
+                boost *= 1.35
         scores = {}
         for t in terms:
             body, title = s.body.get(t, 0), s.title.get(t, 0)
@@ -514,17 +600,30 @@ def rank(sections, query, args):
             scores[t] = boost * idf[t] * 2.5 * weighted / (norm + body + title)
             if t in alternatives:
                 weakest_exact[t] = min(scores[t], weakest_exact.get(t, math.inf))
-        scored.append((s, count, scores))
+                if count > 0:
+                    weakest_linked_exact[t] = min(scores[t], weakest_linked_exact.get(t, math.inf))
+        scored.append((s, count, is_auth_owner or is_reg_owner, scores))
     ranked = []
-    for s, count, scores in scored:
+    for s, count, is_owner, scores in scored:
         score = sum(value for t, value in scores.items() if t in query)
+        matched_concepts = sum(1 for t in query if t in scores)
         for t, aliases in alternatives.items():
             if t in scores:
                 continue
-            # A rare alias in a heading must not outweigh even a common exact
-            # occurrence of the same query term. Count only the best alternative.
+            # A rare alias in a heading must not outweigh an exact match on the
+            # same footing. For explicitly routed authority owners when all exact
+            # matches are unlinked (backlinks=0 distractors), relax the cap so
+            # canonical owners using standard terminology can surface cleanly.
             best = max((scores.get(alias, 0) for alias in aliases), default=0)
-            score += EXPANSION_WEIGHT * min(best, weakest_exact.get(t, math.inf))
+            if best <= 0:
+                continue
+            matched_concepts += 1
+            if is_owner and not args.no_backlinks and t not in weakest_linked_exact:
+                score += AUTHORITY_EXPANSION_WEIGHT * best
+            else:
+                score += EXPANSION_WEIGHT * min(best, weakest_exact.get(t, math.inf))
+        if len(query) > 1 and matched_concepts > 1:
+            score *= 1 + 0.20 * (matched_concepts - 1)
         ranked.append((score, s, count))
     ranked.sort(key=lambda hit: (-hit[0], hit[1].path, hit[1].start_line))
     results = []
@@ -606,13 +705,18 @@ def main(argv=None):
         import json
         print(json.dumps(dict(results=results, errors=sorted(errors), message=message), ensure_ascii=True))
     else:
+        by_path, by_anchor = build_previews(index) if (results and args.with_neighbors) else ({}, {})
         for i, hit in enumerate(results, 1):
             tag = " [COLD]" if hit["is_cold"] else ""
             print(safe("{i}. {path}:{start_line}-{end_line} [{heading}]{tag} "
                        "(score={score:.2f}, links={backlinks})".format(i=i, tag=tag, **hit)))
             print("   " + safe(hit["excerpt"]))
             for link in hit["related"]:
-                print("   related -> " + safe(link))
+                target, _, frag = link.partition("#")
+                preview = by_anchor.get((target, frag.lower())) if frag else None
+                preview = preview or by_path.get(target)
+                suffix = f" — {preview}" if preview else ""
+                print("   related -> " + safe(link + suffix))
         if message:
             print(message)
         for error in sorted(errors):

@@ -410,6 +410,7 @@ class BenchmarkTest(unittest.TestCase):
             'tests/benchmark/paired_runner.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/pitfall_reuse.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/run.py': (False, lambda out: ['--output', str(out), '--run-models']),
+            'tests/benchmark/scale_horizon.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/six_shifts.py': (False, lambda out: ['--plain', '--output', str(out), '--run-models']),
             'tests/benchmark/space_setup.py': (False, lambda out: ['--case', 'review', '--bundle', str(repo_root), '--output', str(out), '--run-models']),
             'tests/benchmark/stewardship_paths.py': (False, lambda out: ['--plain', '--lane', 'research', '--output', str(out), '--run-models']),

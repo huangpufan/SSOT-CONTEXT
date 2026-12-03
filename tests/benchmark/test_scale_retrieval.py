@@ -180,5 +180,15 @@ class ScaleTests(unittest.TestCase):
                     path.write_bytes(original)
 
 
+    def test_s3_burst_paraphrases_and_negative_mutants(self):
+        base = axis.calibration_samples(axis.S3)[0][0][1]
+        for wording in ('burst quota of 120', 'burst limit of 120', 'burst cap of 120', 'burst=120'):
+            sample = {**base, 'final_answer': base['final_answer'].replace('burst=120', wording)}
+            self.assertTrue(axis.score_case(axis.S3, sample)['passed'], wording)
+        for wrong in ('burst quota of 121', 'burst limit of 60', 'burst cap of 240'):
+            sample = {**base, 'final_answer': base['final_answer'].replace('burst=120', wrong)}
+            self.assertFalse(axis.score_case(axis.S3, sample)['passed'], wrong)
+
+
 if __name__ == '__main__':
     unittest.main()

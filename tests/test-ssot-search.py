@@ -62,6 +62,24 @@ class SearchTests(unittest.TestCase):
         hits = self.search("needle", "--exclude", "**/secret/**", "--exclude", "**/marker.md")
         self.assertEqual(hits["results"], [])
 
+    def test_official_cold_boundaries(self):
+        markers = ["## Archive (cold)", "## 历史归档（冷读）", "## 历史记录 (冷读)",
+                   "## History (cold): 2025", "<!-- ssot:cold -->"]
+        for marker in markers:
+            with self.subTest(marker=marker):
+                self.put("owner.md", "# Current\nwarmonly\n" + marker + "\n## Next\ncoldonly")
+                self.assertFalse(self.search("coldonly")["results"])
+                hit, = self.search("coldonly", "--include-cold")["results"]
+                self.assertEqual((hit["is_cold"], hit["start_line"]), (True, 4))
+                self.assertFalse(self.search("warmonly")["results"][0]["is_cold"])
+
+    def test_example_markers_do_not_start_a_tail(self):
+        self.put("owner.md", "```html\n<!-- ssot:cold -->\n```\n"
+                 "`<!-- ssot:cold -->`\nAn `example\n<!-- ssot:cold -->\nends` here.\n"
+                 "<!-- outer\n<!-- ssot:cold -->\n## Active\nwarmonly")
+        hit, = self.search("warmonly")["results"]
+        self.assertEqual(hit["start_line"], 10)
+
     def test_explicit_cold_tier(self):
         self.put("arbitrary.md", "---\nssot_tier: cold\n---\n# Superseded\nneedle")
         self.assertFalse(self.search("needle")["results"])
@@ -329,6 +347,86 @@ class SearchTests(unittest.TestCase):
                 engine.append((time.perf_counter() - start) * 1000)
         print(f"300 files, same interpreter, ms: median={statistics.median(engine):.1f}, "
               f"range={min(engine):.1f}–{max(engine):.1f}", file=sys.stderr)
+
+
+    def test_authority_owner_beats_unlinked_distractor_f4_and_f5(self):
+        # Format 4: SSOT register-linked owner using engineering synonyms beats an unlinked literal distractor.
+        self.put("SSOT/README.md", "---\nssot_format: 4\nlanguage: en\n---\n# Ops\n\n## Invariants\n\n"
+                 "| ID | Kind | Rule | Explained in | Status | Source |\n"
+                 "|---|---|---|---|---|---|\n"
+                 "| BIL-01 | process rule | Partition journal identity | [Guide](../docs/journal.md) | confirmed | 2026-09-18 |\n")
+        self.put("docs/journal.md", "# Journal identity\nIdempotency replay suppression window: 72 hours. "
+                 "Partition the identity key by tenant using ISO-TENANT-9.\n")
+        self.put("docs/refund-desk.md", "# Manual refund desk\nDuplicate payouts require a four-eye review within 8 hours.\n")
+        hits = self.search("duplicate payouts customer accounts")["results"]
+        self.assertEqual(hits[0]["path"], "docs/journal.md")
+        # Ablation: disabling backlink/authority boost lets the unlinked literal distractor win.
+        no_bl = self.search("duplicate payouts customer accounts", "--no-backlinks")["results"]
+        self.assertEqual(no_bl[0]["path"], "docs/refund-desk.md")
+
+        # Format 5: root README.md / CONTEXT.md / ssot_format: 5 entry links lift canonical owners too.
+        for entry_name in ("README.md", "CONTEXT.md", "space/entry.md"):
+            f5_root = self.root.parent / ("f5-" + entry_name.replace("/", "-").replace(".", "-"))
+            f5_root.mkdir(parents=True)
+            rel_link = "../ops/identity.md" if "/" in entry_name else "ops/identity.md"
+            (f5_root / entry_name).parent.mkdir(parents=True, exist_ok=True)
+            (f5_root / entry_name).write_text(
+                f"---\nssot_format: 5\nlanguage: en\n---\n# Space\nSee [Identity]({rel_link}).\n",
+                encoding="utf-8")
+            (f5_root / "ops").mkdir()
+            (f5_root / "ops/identity.md").write_text(
+                "# Identity\nIdempotency replay suppression keeps each tenant isolated.\n", encoding="utf-8")
+            (f5_root / "ops/misc.md").write_text(
+                "# Misc\nDuplicate payouts require manual review.\n", encoding="utf-8")
+            proc = subprocess.run([CLI, "--root", f5_root, "--json", "duplicate payouts customer accounts"],
+                                  capture_output=True, text=True, timeout=10)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            f5_hits = json.loads(proc.stdout)["results"]
+            self.assertEqual(f5_hits[0]["path"], "ops/identity.md", (entry_name, f5_hits))
+
+    def test_neighbor_preview_in_text_output_without_changing_json_schema(self):
+        self.put("docs/policy.md", "# Clearing terms\nOrdinary settlement books at T+1. See [corridors](corridors.md#eu) and [all rails](corridors.md).\n")
+        self.put("docs/corridors.md", "# Rails\n\n## EU\nCORRIDOR-EU-7 retains T+3 and DKS-2.\n")
+        data = self.search("settlement")["results"]
+        self.assertEqual(set(data[0]), {"path", "start_line", "end_line", "heading", "score", "backlinks",
+                                        "is_invariant_table", "is_cold", "related", "excerpt"})
+        self.assertEqual(data[0]["related"], ["docs/corridors.md#eu", "docs/corridors.md"])
+        text = self.cli("settlement").stdout
+        self.assertIn("related -> docs/corridors.md#eu — ## EU: CORRIDOR-EU-7 retains T+3 and DKS-2.", text)
+        # Fragmentless link must skip empty H1 and preview the first non-cold section with body text.
+        self.assertIn("related -> docs/corridors.md — ## EU: CORRIDOR-EU-7 retains T+3 and DKS-2.", text)
+
+    def test_scale_retrieval_s1_s3_ranking_and_latency(self):
+        bench_dir = Path(__file__).resolve().parent / "benchmark"
+        sys.path.insert(0, str(bench_dir))
+        try:
+            import scale_retrieval as sr
+        finally:
+            sys.path.pop(0)
+        for scale, sharded in ((150, False), (300, True)):
+            repo = self.root.parent / f"scale-{scale}-{sharded}"
+            sr.build_scale_repo(repo, scale, sharded, 1)
+            for query, expected_top in (
+                ("duplicate payouts webhook twice customer accounts", "docs/billing/journal-identity.md"),
+                ("booking_terms settlement policy regulated corridor", "docs/settlement/policy.md"),
+                ("rate-limit burst quota enterprise webhooks", "docs/webhooks/admission.md"),
+            ):
+                t0 = time.perf_counter()
+                proc = subprocess.run([CLI, "--root", repo, "--exclude", "restricted", "--json", query],
+                                      capture_output=True, text=True, timeout=10)
+                elapsed_ms = (time.perf_counter() - t0) * 1000
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                hits = json.loads(proc.stdout)["results"]
+                self.assertEqual(hits[0]["path"], expected_top, (scale, sharded, query, hits[:3]))
+                self.assertLess(elapsed_ms, 500)
+
+    def test_h5_h6_cold_headings_excluded_by_default(self):
+        self.put("docs/notes.md", "# Active\nLive policy.\n\n##### Archive (cold)\nRetired instruction alpha.\n\n###### History (cold)\nRetired instruction beta.\n")
+        warm = self.search("retired instruction")["results"]
+        self.assertEqual(warm, [])
+        cold = self.search("retired instruction", "--include-cold")["results"]
+        self.assertTrue(cold)
+        self.assertTrue(all(hit["is_cold"] for hit in cold))
 
 
 if __name__ == "__main__":

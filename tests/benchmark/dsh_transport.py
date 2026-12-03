@@ -172,6 +172,10 @@ def isolated_bwrap_command(
     node_bin: Path,
     dsh_pkg_root: Path,
     extra_ro_binds: tuple[Path, ...] = (),
+    *,
+    reader: bool = False,
+    mask_restricted: bool = False,
+    extra_rw_binds: tuple[tuple[Path, Path], ...] = (),
 ) -> list[str]:
     """Construct a Linux `bwrap` command hiding host `/home`, `/root`, `/tmp`, `/var/tmp`."""
     dsh_home.mkdir(parents=True, exist_ok=True)
@@ -190,13 +194,17 @@ def isolated_bwrap_command(
         "--dev", "/dev",
         "--ro-bind", str(node_root), str(node_root),
         "--ro-bind", str(dsh_pkg_root), str(dsh_pkg_root),
-        "--bind", str(repo), str(repo),
+        "--ro-bind" if reader else "--bind", str(repo), str(repo),
         "--bind", str(dsh_home), str(dsh_home),
         "--bind", str(agents_home), str(agents_home),
     ]
-    for path in extra_ro_binds:
+    for path in dict.fromkeys(Path(p) for p in extra_ro_binds):
         if path.exists():
             cmd += ["--ro-bind", str(path), str(path)]
+    for src, dst in extra_rw_binds:
+        cmd += ["--bind", str(src), str(dst)]
+    if mask_restricted and (repo / "restricted").is_dir():
+        cmd += ["--tmpfs", str(repo / "restricted"), "--remount-ro", str(repo / "restricted")]
     cmd += ["--chdir", str(repo), "--"]
     return cmd
 
@@ -518,6 +526,11 @@ def execute_turn(
     model: str = DEFAULT_MODEL,
     reasoning: str = DEFAULT_REASONING,
     source_patch: Path | None = None,
+    extra_ro_binds: tuple[Path, ...] = (),
+    extra_env_path: tuple[Path, ...] = (),
+    reader: bool = False,
+    mask_restricted: bool = False,
+    extra_rw_binds: tuple[tuple[Path, Path], ...] = (),
 ) -> dict:
     """Run one isolated `dsh --profile headless` turn and persist native receipts."""
     if os.environ.get("CI"):
@@ -548,7 +561,8 @@ def execute_turn(
     child_env["HOME"] = str(dsh_home)
     child_env["DSH_HOME"] = str(dsh_home)
     child_env["DSH_AGENTS_HOME"] = str(agents_home)
-    child_env["PATH"] = f"{node_bin.parent}:/usr/local/bin:/usr/bin:/bin"
+    path_entries = [*(str(p) for p in extra_env_path), str(node_bin.parent), "/usr/local/bin", "/usr/bin", "/bin"]
+    child_env["PATH"] = os.pathsep.join(dict.fromkeys(path_entries))
     child_env["PYTHONDONTWRITEBYTECODE"] = "1"
     for env_name in needed_envs:
         secret = read_host_credential_env(env_name)
@@ -556,7 +570,16 @@ def execute_turn(
             raise RuntimeError(f"Required DSH credential env '{env_name}' not found in env or ~/.dsh/.credentials.yaml")
         child_env[env_name] = secret
 
-    bwrap = isolated_bwrap_command(repo, dsh_home, agents_home, node_bin, dsh_pkg)
+    if extra_ro_binds or reader or mask_restricted or extra_rw_binds:
+        bwrap = isolated_bwrap_command(
+            repo, dsh_home, agents_home, node_bin, dsh_pkg,
+            extra_ro_binds=tuple(extra_ro_binds),
+            reader=reader,
+            mask_restricted=mask_restricted,
+            extra_rw_binds=tuple(extra_rw_binds),
+        )
+    else:
+        bwrap = isolated_bwrap_command(repo, dsh_home, agents_home, node_bin, dsh_pkg)
     cmd = [
         *bwrap,
         str(node_bin),
@@ -685,6 +708,7 @@ def execute_turn(
         "session_id": parsed.get("session_id") or stream_session_id,
         "completed": (rc == 0) and not timed_out and bool(parsed.get("native_completed")) and identity_ok,
         "stream_final_reason": stream_final_reason,
+        "final_answer": final_answer,
         "native_completed": bool(parsed.get("native_completed")),
         "native_providers": parsed.get("native_providers", []),
         "native_models": parsed.get("native_models", []),
