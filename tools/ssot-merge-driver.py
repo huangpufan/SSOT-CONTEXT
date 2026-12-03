@@ -307,9 +307,9 @@ def merge_ssot_markdown(base_text: str, ours_text: str, theirs_text: str):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("base", nargs="?", help="Ancestor version (%O)")
-    parser.add_argument("ours", nargs="?", help="Current branch version (%A, overwritten in place unless --output)")
-    parser.add_argument("theirs", nargs="?", help="Other branch version (%B)")
+    parser.add_argument("base", nargs="?", help="Ancestor version (%%O)")
+    parser.add_argument("ours", nargs="?", help="Current branch version (%%A, overwritten in place unless --output)")
+    parser.add_argument("theirs", nargs="?", help="Other branch version (%%B)")
     parser.add_argument("--output", help="Write merged output to this path instead of replacing ours")
     parser.add_argument("--print-config", action="store_true", help="Print .gitattributes and git config setup commands")
     args = parser.parse_args(argv)

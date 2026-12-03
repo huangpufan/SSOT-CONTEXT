@@ -120,8 +120,15 @@ class MergeDriverTests(unittest.TestCase):
 
     def test_print_config(self):
         r = subprocess.run([sys.executable, "-B", str(DRIVER_PATH), "--print-config"], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("merge.ssot-markdown.driver", r.stdout)
+
+    def test_help_renders_cleanly(self):
+        r = subprocess.run([sys.executable, "-B", str(DRIVER_PATH), "--help"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("(%O)", r.stdout)
+        self.assertIn("(%A,", r.stdout)
+        self.assertIn("(%B)", r.stdout)
 
     def test_confirmed_row_edit_vs_delete_fails_closed(self):
         ours = BASE_DOC.replace("Never charge twice on retry", "Never charge twice on retry across APIs")
