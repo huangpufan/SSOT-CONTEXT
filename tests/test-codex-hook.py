@@ -26,13 +26,78 @@ class CodexStopProtocolTest(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def invoke_codex(self, payload, **extra):
+    def invoke_codex(self, payload, *modes, **extra):
         env = dict(os.environ, **extra)
-        result = subprocess.run(['bash', str(HOOK)], cwd='/tmp', input=json.dumps(payload),
+        result = subprocess.run(['bash', str(HOOK), *modes], cwd='/tmp', input=payload if isinstance(payload, str) else json.dumps(payload),
                                 text=True, capture_output=True, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
         return json.loads(result.stdout)
+
+    def test_precompact_is_advisory(self):
+        event = {'hook_event_name': 'PreCompact', 'cwd': str(self.root)}
+        self.assertEqual(self.invoke_codex(event, 'pre-compact'), {})
+        checker = self.root / 'checker.py'
+        marker = self.root / 'ran'
+        checker.write_text(f'open({str(marker)!r}, "w").close()')
+        doc = self.root / 'SSOT/README.md'
+        doc.write_text('# Dirty')
+        for trigger in ('auto', 'manual'):
+            result = self.invoke_codex(dict(event, trigger=trigger), 'pre-compact', SSOT_CHECKER=str(checker))
+            self.assertIn('SSOT/README.md', result['systemMessage'])
+            self.assertFalse(marker.exists())
+        self.assertIn('systemMessage', self.invoke_codex(event, 'pre-compact', SSOT_DIR='SSOT/README.md',
+                      SSOT_CHECKER='missing', SSOT_HOOK_STRICT='1'))
+        self.assertEqual(self.invoke_codex(dict(event, stop_hook_active=True), 'stop'), {})
+
+    def test_pretool_decisions(self):
+        docs = self.root / 'docs'
+        docs.mkdir()
+        private = self.root / 'restricted'
+        private.mkdir()
+        (docs / 'alias').symlink_to(private, target_is_directory=True)
+        (docs / 'leaf').symlink_to(private / 'future')
+        def event(tool='Bash', args=None, cwd=None):
+            return dict(hook_event_name='PreToolUse', cwd=str(cwd or self.root), tool_name=tool,
+                        tool_input=args if args is not None else {'command':'git status'})
+        policy = dict(SSOT_HOOK_ROOT=str(self.root), SSOT_HOOK_RESTRICTED_PATHS='["restricted","private/claims"]')
+        def decide(payload, denied, **overrides):
+            result = self.invoke_codex(payload, 'pre-tool', **{**policy, **overrides})
+            if denied:
+                output = result['hookSpecificOutput']
+                self.assertEqual((output['hookEventName'], output['permissionDecision']), ('PreToolUse','deny'))
+                self.assertLess(len(output['permissionDecisionReason']), 100)
+                self.assertNotIn('restricted', output['permissionDecisionReason'])
+            else:
+                self.assertEqual(result, {})
+        for bad in ('oops', 'x' * 140000, event(cwd='/does-not-exist'), dict(event(), hook_event_name='Stop')):
+            decide(bad, True)
+        for bad in ('oops', '{}', '["../oops"]', '["a\\u0000b"]'):
+            decide(event(), True, SSOT_HOOK_RESTRICTED_PATHS=bad)
+        for off in ('','[]'):
+            decide('bad json', False, SSOT_HOOK_RESTRICTED_PATHS=off)
+        for cmd in ('cat docs/policy.md', 'cat restricted-neighbor', 'git status -- docs/policy.md',
+                    'git status --short -- docs/policy.md', 'rg --files docs',
+                    'cat docs/policy.md > docs/new', """python3 -c "from pathlib import Path; print(Path('docs/policy.md').read_text())" """):
+            decide(event(args={'command':cmd.strip()}), False)
+        for cmd in ('cat restricted', 'cat docs/alias/item', 'cat docs/leaf', 'cat docs/a > restricted/new',
+                    'cat docs/../restricted/a', 'cat $target', 'eval cmd', 'unknown docs/a',
+                    'git status', 'git status --short', 'git status --porcelain', 'git status -- restricted',
+                    'cat docs/a | opaque', 'cat private', 'rg word', 'python3 -c "import os"'):
+            decide(event(args={'command':cmd}), True)
+        for cmd in ('ls .','find .','rg --files .','grep -r word .','tar cf out .','cp . docs/copy','tree .','cat .'):
+            decide(event(args={'command':cmd}), True)
+        decide(event(cwd=docs, args={'command':'cat ../restricted/x'}), True)
+        decide(event(cwd=docs, args={'command':'cat report.md'}), False)
+        def patch(headers):
+            return event('apply_patch', {'command':'*** Begin Patch\n' + headers + '\n*** End Patch'})
+        decide(patch('*** Update File: docs/policy.md\n@@\n-old\n+new'), False)
+        for headers in ('*** Update File: docs/a\n*** Move to: restricted/b','*** Delete File: restricted/a',
+                        '*** Add File: docs/a\n+text\n*** Update File: restricted/b'):
+            decide(patch(headers), True)
+        decide(event('mcp__filesystem__read_file', {'path':'docs/policy.md'}), False)
+        decide(event('mcp__filesystem__read_multiple_files', {'paths':['docs/a','restricted/b']}), True)
+        decide(event('opaque', {'path':'docs/a'}), True)
 
     def test_codex_bsd_readlink_and_global_checkers(self):
         tools = self.root / 'hook-copy'

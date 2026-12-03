@@ -48,6 +48,67 @@ def check_host_binary(host, env=None, *, verify_version=True):
     return str(path)
 
 
+def _parse_top_level_toml_strings(text: str, keys: tuple[str, ...]) -> dict[str, str]:
+    """Minimal Python 3.10 fallback for top-level string keys in Codex config.toml."""
+    found: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('['):
+            break
+        key, sep, rest = line.partition('=')
+        if not sep:
+            continue
+        name = key.strip()
+        if name not in keys:
+            continue
+        val = rest.strip()
+        if val.startswith('"'):
+            match = re.match(r'^"((?:[^"\\]|\\.)*)"(?:\s*(?:#.*)?)?$', val)
+            if match:
+                try:
+                    found[name] = json.loads('"' + match.group(1) + '"')
+                except ValueError:
+                    pass
+        elif val.startswith("'"):
+            match = re.match(r"^'([^']*)'(?:\s*(?:#.*)?)?$", val)
+            if match:
+                found[name] = match.group(1)
+    return found
+
+
+def codex_transport_overrides(env=None) -> list[str]:
+    """Forward only configured Codex API transport endpoint URLs from host config.toml.
+
+    Preserves full prompt/skill/MCP isolation under --ignore-user-config while avoiding
+    remote-endpoint hangs on workstations configured with a local Codex API proxy.
+    """
+    source = env if env is not None else os.environ
+    codex_home = Path(source.get('CODEX_HOME', Path.home() / '.codex'))
+    config_path = codex_home / 'config.toml'
+    if not config_path.is_file():
+        return []
+    keys = ('openai_base_url', 'chatgpt_base_url')
+    try:
+        text = config_path.read_text(encoding='utf-8')
+    except OSError:
+        return []
+    try:
+        import tomllib
+        data = tomllib.loads(text)
+    except ModuleNotFoundError:
+        data = _parse_top_level_toml_strings(text, keys)
+    except ValueError:
+        return []
+    flags: list[str] = []
+    for key in keys:
+        val = data.get(key)
+        if isinstance(val, str) and val.strip():
+            flags.extend(['-c', f'{key}={json.dumps(val.strip())}'])
+    return flags
+
+
 def harness_hashes(base_dir=None) -> dict[str, str]:
     base = Path(base_dir) if base_dir is not None else Path(__file__).resolve().parent
     if (base / 'harness').is_dir():

@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import subprocess
 from types import ModuleType
@@ -33,7 +34,8 @@ def load_source(path):
 # The shard planner already loads the survey tool for its confined Tree.
 shard = load_source(TOOLS / 'ssot-shard.py')
 survey = shard._SURVEY
-links = load_source(TOOLS / 'ssot-backlinks.py')
+impact = load_source(TOOLS / 'ssot-impact.py')
+Scope, entry_path, links = impact.Scope, impact.entry_path, impact.links
 doctor = load_source(TOOLS.parent / 'skills/ssot-doctor/assets/scripts/ssot-check.py')
 
 SKIP = survey.EXCLUDE | {'.ssh', '.aws', '.gnupg'}
@@ -53,81 +55,6 @@ GROUPS = {
     'skills': 'Local project skills',
     'structure': 'Compaction and sharding',
 }
-
-
-class Scope:
-    def __init__(self, tree, excluded):
-        self.tree = tree
-        self.excluded = set(excluded)
-        self.gaps = set()
-
-    def permits(self, path):
-        parts = path.split('/')
-        if set(parts) & SKIP or any(p in ('', '.', '..') for p in parts):
-            return False
-        if (len(parts) >= 3 and parts[0].startswith('.') and parts[1] == 'skills'
-                and parts[2].startswith('ssot-')):
-            return False
-        return not any(path == p or path.startswith(p + '/') for p in self.excluded)
-
-    def read(self, path):
-        if self.permits(path):
-            try:
-                return self.tree.read(path).lstrip('\ufeff')
-            except (ValueError, OSError):
-                self.gaps.add(f'{path}: unavailable or unsafe')
-        return None
-
-    def children(self, path='', optional=False):
-        """List names relative to a pinned FD, filtering before any child stat."""
-        if path and not self.permits(path):
-            return []
-        try:
-            fd, _ = self.tree.parent(path + '/_' if path else '_')
-            try:
-                return sorted(name for name in os.listdir(fd)
-                              if self.permits(f'{path}/{name}' if path else name))
-            finally:
-                os.close(fd)
-        except FileNotFoundError:
-            if not optional:
-                self.gaps.add(f'{path}: missing directory')
-        except OSError:
-            self.gaps.add(f'{path}: unavailable or unsafe directory')
-        return []
-
-    def mode(self, path):
-        if self.permits(path):
-            try:
-                fd, name = self.tree.parent(path)
-                try:
-                    return os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
-                finally:
-                    os.close(fd)
-            except OSError:
-                self.gaps.add(f'{path}: unavailable or unsafe')
-        return 0
-
-    def markdown(self, directory):
-        for name in self.children(directory):
-            path = f'{directory}/{name}' if directory else name
-            mode = self.mode(path)
-            if stat.S_ISDIR(mode):
-                yield from self.markdown(path)
-            elif name.lower().endswith('.md'):
-                yield path
-            elif stat.S_ISLNK(mode):
-                self.gaps.add(f'{path}: symlink skipped')
-
-    def skills(self, root_names):
-        for folder in root_names:
-            if not folder.startswith('.') or not stat.S_ISDIR(self.mode(folder)):
-                continue
-            directory = folder + '/skills'
-            for name in self.children(directory, optional=True):
-                path = f'{directory}/{name}'
-                if 'SKILL.md' in self.children(path):
-                    yield path + '/SKILL.md'
 
 
 def git(*args):
@@ -291,12 +218,226 @@ def structural(path, text, entry):
     return rows
 
 
-def scan(scope, entry, since, limit):
+def active_text(path, text, entry):
+    """Keep line offsets when dropping a cold file or trailing cold section."""
+    if doctor.cold_archive(path, os.path.dirname(entry) or '.', entry, text):
+        return ''
+    _, markers, _ = doctor.scan_document_lines(text) if 'ssot:cold' in text.lower() else ((), (), ())
+    headings = (n for n, level, title in doctor.headings(text)
+                if level >= 2 and doctor.is_cold_heading(title))
+    ends = [*markers[:1], *list(headings)[:1]]
+    return '\n'.join(text.splitlines()[:min(ends)-1]) if ends else text
+
+
+def commands_in(text):
+    lines = text.splitlines()
+    fence, shell, comment, cwd = None, False, False, '.'
+    for index in range(doctor._fm_end(lines), len(lines)):
+        raw = lines[index]
+        old = fence
+        fence, fenced = doctor._fence_step(raw, fence, comment)
+        if fenced:
+            if old is None:
+                shell = raw.strip()[len(fence):].strip().lower() in {'sh', 'bash', 'shell', 'zsh'}
+                cwd = '.'
+            elif fence and shell:
+                command = raw.strip().removeprefix('$ ').strip()
+                if command.startswith(('cd ', 'pushd ', 'popd')) and ' && ' not in command:
+                    cwd = None
+                elif command and not command.startswith(('#', '>')):
+                    yield index + 1, command, cwd, False, True
+            continue
+        line, comment = doctor.strip_comments(raw, comment)
+        if line.lstrip().startswith('>') or line.startswith(('    ', '\t')):
+            continue
+        for match in re.finditer(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)', line):
+            explicit = re.search(r'(?:project[- ](?:command|cli)|项目命令)\s*[:：]?\s*$', line[:match.start()], re.I)
+            yield index + 1, match[2].strip(), '.', bool(explicit), False
+
+
+def unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate key')
+    return result
+
+
+def project_keys(text):
+    import tomllib
+    project = tomllib.loads(text).get('project', {})
+    if 'scripts' in project.get('dynamic', []):
+        raise ValueError('dynamic script metadata')
+    return script_keys(project.get('scripts', {}))
+
+
+def script_keys(scripts):
+    if not isinstance(scripts, dict) or not all(isinstance(v, str) for v in scripts.values()):
+        raise ValueError('invalid scripts')
+    return set(scripts)
+
+
+def make_rules(text):
+    targets = set()
+    for line in text.splitlines():
+        if line.startswith('\t'):
+            continue
+        lhs, sep, rhs = line.partition('#')[0].partition(':')
+        if not sep or rhs.startswith('=') or '=' in lhs:
+            continue
+        names = rhs.split(';')[0].split() if lhs.strip() == '.PHONY' else lhs.split()
+        targets.update(name for name in names if re.fullmatch(r'[\w./-]+', name))
+    return targets
+
+
+class CommandTargets:
+    def __init__(self, scope, base=None):
+        self.scope, self.base = scope, base
+        self.cache = {}
+
+    def file(self, path, content=False):
+        """Only a missing leaf under a pinned parent proves absence."""
+        if not path or not self.scope.permits(path):
+            return 'unknown', None
+        try:
+            parent, leaf = self.scope.tree.parent(path)
+            try:
+                try:
+                    fd = os.open(leaf, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+                except FileNotFoundError:
+                    return 'missing', None
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    os.close(fd)
+                    return 'unknown', None
+                with os.fdopen(fd, 'rb') as stream:
+                    info = os.fstat(fd)
+                    if content:
+                        if info.st_size > survey.LIMIT:
+                            return 'unknown', None
+                        data = stream.read(survey.LIMIT + 1)
+                        if len(data) > survey.LIMIT:
+                            return 'unknown', None
+                        return 'present', data.decode()
+                    return 'present', None
+            finally:
+                os.close(parent)
+        except (OSError, ValueError):
+            return 'unknown', None
+
+    def manifest(self, path, parser):
+        if path not in self.cache:
+            status, text = self.file(path, True)
+            try:
+                parsed = parser(text) if status == 'present' else None
+            except (ValueError, AttributeError, TypeError, ImportError, RecursionError):
+                status, parsed = 'unknown', None
+            self.cache[path] = status, parsed
+        return self.cache[path]
+
+    def former_commands(self, path):
+        key = ('base', path)
+        if key not in self.cache:
+            names = set()
+            if self.base and self.scope.permits(path):
+                try:
+                    record = git('ls-tree', '-l', self.base, '--', ':(literal)' + path)
+                    mode, kind, oid, size = record.partition(b'\t')[0].split()
+                    if mode in (b'100644', b'100755') and kind == b'blob' and int(size) <= survey.LIMIT:
+                        names = project_keys(git('cat-file', 'blob', oid.decode()).decode())
+                except (ValueError, AttributeError, TypeError, ImportError, OSError, subprocess.SubprocessError):
+                    pass
+            self.cache[key] = names
+        return self.cache[key]
+
+    def resolve(self, owner, line, command, cwd, explicit, fenced=False):
+        try:
+            words = shlex.split(command, comments=True)
+        except ValueError:
+            return
+        if not words:
+            return
+        if words[0] == 'cd' and '&&' in words:
+            cut = words.index('&&')
+            directory = words[1].removeprefix('./') if cut == 2 else ''
+            cwd = directory if cwd and (directory == '.' or literal_path(directory)) else None
+            words = words[cut+1:]
+        if not words:
+            return
+        tool, *args = words
+        target, manifest, status, reason = '', None, 'unknown', 'unresolved invocation'
+        def local(name):
+            return name if cwd == '.' else cwd + '/' + name
+
+        if tool in {'npm', 'pnpm', 'yarn'} and 'run' in args:
+            kind = 'package_script'
+            i = args.index('run')
+            target = args[i+1] if i+1 < len(args) else ''
+            if cwd and i == 0 and re.fullmatch(r'[\w:@./-]+', target) and not target.startswith('-') and not any(
+                    a.startswith(('--workspace', '--filter', '--prefix', '--dir', '-w', '-C')) for a in args):
+                manifest = local('package.json')
+                _, keys = self.manifest(manifest, lambda t: script_keys(json.loads(t, object_pairs_hook=unique_keys).get('scripts', {})))
+                status, reason = declared(target, keys)
+        elif tool == 'make':
+            kind, target = 'make_target', ' '.join(args)
+            if cwd and len(args) == 1 and literal_path(target):
+                for name in ('GNUmakefile', 'makefile', 'Makefile'):
+                    manifest = local(name)
+                    state, keys = self.manifest(manifest, make_rules)
+                    if state != 'missing':
+                        break
+                if keys is not None:
+                    if target in keys:
+                        status, reason = 'present', 'explicit or phony target'
+                    else:
+                        reason = 'implicit, included or file target possible'
+        elif tool in {'python3', 'bash', 'sh'}:
+            kind, target = 'script', args[0] if args else ''
+            if cwd and literal_path(target):
+                status, _ = self.file(local(target.removeprefix('./')))
+                reason = {'present': 'regular file', 'missing': 'absent in verified directory',
+                          'unknown': 'unsafe or inaccessible path'}[status]
+                if status == 'missing' and tool in {'bash', 'sh'} and '/' not in target:
+                    status, reason = 'unknown', 'shell search path'
+        else:
+            if not re.fullmatch(r'[\w][\w.-]*', tool):
+                return
+            kind, target = 'project_script', tool
+            if cwd:
+                manifest = local('pyproject.toml')
+                _, keys = self.manifest(manifest, project_keys)
+                if explicit or (keys is not None and target in keys) or target in self.former_commands(manifest):
+                    status, reason = declared(target, keys)
+                elif not fenced and not args:
+                    return
+                else:
+                    reason = 'project ownership unverified'
+            elif not fenced and not args:
+                return
+        return dict(owner=owner, line=line, kind=kind, cwd=cwd, target=target,
+                    manifest=manifest, status=status, reason=reason)
+
+    def rows(self, path, text, entry):
+        for args in commands_in(active_text(path, text, entry)):
+            row = self.resolve(path, *args)
+            if row:
+                yield row
+
+
+def literal_path(path):
+    return (bool(re.fullmatch(r'[\w./ -]+', path)) and not path.startswith(('/', '-'))
+            and all(part not in {'', '.', '..'} for part in path.removeprefix('./').split('/')))
+
+
+def declared(target, keys):
+    if keys is None:
+        return 'unknown', 'manifest unavailable or ambiguous'
+    if target in keys:
+        return 'present', 'declared script'
+    return 'missing', 'script absent from manifest'
+
+
+def scan(scope, entry, since, limit, commands=False, commands_only=False):
     names = scope.children()
-    if not entry:
-        entry = 'SSOT/README.md'
-        if 'CONTEXT.md' in names and 'README.md' not in scope.children('SSOT', optional=True):
-            entry = 'CONTEXT.md'
+    entry = entry_path(scope, entry, names)
     if not scope.permits(entry):
         scope.gaps.add('entry excluded')
     entry_text = scope.read(entry)
@@ -304,11 +445,20 @@ def scan(scope, entry, since, limit):
     doctor.REPO_ROOT[0] = os.getcwd()
     doctor.GENERAL[0] = meta.get('ssot_format') == '5'
     coverage = dict(entry=entry, format=meta.get('ssot_format'), git='unknown')
-    changes, commits = history(scope, meta.get('reviewed_through'), since, coverage)
+    if commands_only:
+        changes, commits = {}, []
+        coverage['git'] = 'skipped'
+    else:
+        changes, commits = history(scope, meta.get('reviewed_through'), since, coverage)
+    detector = CommandTargets(scope, coverage.get('base')) if commands or commands_only else None
+    command_rows = []
     owners = {entry}
     if entry.startswith('SSOT/') and 'SSOT' in names and meta.get('ssot_format') != '5':
         owners.update(scope.markdown(os.path.dirname(entry) or ''))
-    for _, dest in doctor.link_targets(entry_text or ''):
+    route_text = entry_text or ''
+    if commands_only:
+        route_text = active_text(entry, route_text, entry)
+    for _, dest in doctor.link_targets(route_text):
         path, _ = links.resolve_local_target(entry, dest)
         if path and path.lower().endswith('.md') and scope.permits(path):
             owners.add(path)
@@ -321,6 +471,10 @@ def scan(scope, entry, since, limit):
         if text is None:
             continue
         read_count += 1
+        if detector:
+            command_rows.extend(detector.rows(path, text, entry))
+        if commands_only:
+            continue
         structure.extend(structural(path, text, entry))
         if not changes:
             continue
@@ -337,6 +491,10 @@ def scan(scope, entry, since, limit):
         text = scope.read(path)
         if text is None:
             continue
+        if detector:
+            command_rows.extend(detector.rows(path, text, entry))
+        if commands_only:
+            continue
         paths = {hit['resolved'] for hit in links.scan_source_text(path, text, changes)} if changes else set()
         for word in PATH_WORD.findall(text) if changes else ():
             word = word.rstrip('.')
@@ -350,6 +508,10 @@ def scan(scope, entry, since, limit):
                            flagged=bool(paths or shared)))
     skills.sort(key=lambda r: (not r['flagged'], r['path']))
     groups = dict(linked_drift=linked, protections=commits, skills=skills, structure=structure)
+    if detector:
+        order = {'missing': 0, 'present': 1, 'unknown': 2}
+        groups['commands'] = sorted(command_rows, key=lambda r: (order[r['status']], r['owner'], r['line']))
+        coverage['command_counts'] = {s: sum(r['status'] == s for r in command_rows) for s in ('missing', 'unknown', 'present')}
     coverage.update(owners_read=read_count, excluded=sorted(scope.excluded),
                     unknowns=sorted(scope.gaps), counts={k: len(v) for k, v in groups.items()})
     return {**{k: v[:limit] for k, v in groups.items()}, 'coverage': coverage}
@@ -386,6 +548,12 @@ def digest(result):
         lines.append(f"\n## {title}{label} [{len(rows)}/{coverage['counts'][key]}{more}]")
         for row in rows:
             lines.append('- ' + clip(describe(key, row), 570 // len(rows)))
+    if 'commands' in result:
+        counts = coverage['command_counts']
+        lines.append(f"\n## Command targets [{counts['missing']} missing; {counts['unknown']} unknown]")
+        missing = [row for row in result['commands'] if row['status'] == 'missing']
+        for row in missing:
+            lines.append('- ' + clip(f"{row['owner']}:{row['line']} — {row['target']}", 400 // len(missing)))
     lines.append(f"\nCoverage: {coverage['owners_read']} owners; Git {coverage['git']}; "
                  f"{coverage.get('diff', 'local documents only')}; "
                  f"{len(coverage['excluded'])} explicit exclusions.")
@@ -404,6 +572,9 @@ def main():
                         help='skip a root-relative literal file or directory subtree (repeatable)')
     parser.add_argument('--since', metavar='REV', help='override reviewed_through')
     parser.add_argument('--top-k', type=int, choices=range(1, 11), default=5)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--commands', action='store_true', help='also check documented command targets')
+    mode.add_argument('--commands-only', action='store_true', help='check command targets without Git')
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args()
     if args.root and args.directory:
@@ -414,10 +585,10 @@ def main():
             survey.Tree.parts(args.entry)
         with closing(survey.Tree(args.root or args.directory or '.')) as tree:
             os.fchdir(tree.fd)
-            scope = Scope(tree, excluded)
+            scope = (impact.Corpus if args.commands or args.commands_only else Scope)(tree, excluded)
             if args.entry and not scope.permits(args.entry):
                 parser.error('selected entry excluded')
-            result = scan(scope, args.entry, args.since, args.top_k)
+            result = scan(scope, args.entry, args.since, args.top_k, args.commands, args.commands_only)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, sort_keys=True) if args.json else digest(result))

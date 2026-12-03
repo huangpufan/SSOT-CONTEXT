@@ -1231,41 +1231,24 @@ def check_ignored(r, ssot, links, entry=None, missing=None):
         for doc, num, tgt, dest in missing:
             r.error(doc, f'broken link: {tgt}', num, related=dest)
         return
-    rel_cache = {}
-
+    @lru_cache(maxsize=None)
     def rel_in_top(path, dereference=True):
-        ckey = path, dereference
-        if ckey in rel_cache: return rel_cache[ckey]
-        res = None
         if dereference:
-            target_path = real_path(path)
-            if target_path == top or target_path.startswith(top + os.sep):
-                rel = relpath(target_path, top).replace(os.sep, '/')
-                res = None if rel in ('.', '') or rel.startswith('../') else rel
-            rel_cache[ckey] = res
-            return res
-        cur = normpath(abspath(path))
-        if cur.startswith(top + os.sep): parts = cur[len(top) + 1:].split(os.sep)
-        else:
-            tail, parts = [], None
-            while True:
-                if real_path(cur) == top:
-                    parts = list(reversed(tail)) if tail else None
-                    break
-                parent, name = os.path.split(cur)
-                if parent == cur: break
-                tail.append(name)
-                cur = parent
-        if parts:
-            prefix = top
-            res = '/'.join(parts)
-            for idx, part in enumerate(parts):
-                prefix = join(prefix, part)
-                if islink(prefix):
-                    res = '/'.join(parts[:idx + 1])
-                    break
-        rel_cache[ckey] = res
-        return res
+            path = real_path(path)
+            if path != top and inside(path, top): return relpath(path, top).replace(os.sep, '/')
+            return None
+        parts = []
+        for cur in ancestors(abspath(path)):
+            if cur == top or not path.startswith(top + os.sep) and real_path(cur) == top: break
+            parts.append(basename(cur))
+        else: return None
+        relative = []
+        prefix = top
+        for part in reversed(parts):
+            relative.append(part)
+            prefix = join(prefix, part)
+            if islink(prefix): break
+        return '/'.join(relative) or None
     local_entries, missing_entries, unique = [], [], {}
     for src, dst, require_rel in ((links, local_entries, True), (missing, missing_entries, False)):
         for doc, num, tgt, dest in src:
@@ -1304,11 +1287,13 @@ def extract_managed_block(text):
 def check_blocks(r, root):
     tpl_root = normpath(join(dirname(real_path(__file__)), '..', '..', '..', 'ssot-bootstrap', 'assets', 'templates'))
 
-    def is_zh(s):
-        probe = s
+    def entry_name(block):
+        hit = F5_ENTRY_RE.search(block)
+        return (hit[1] or hit[2]).strip() if hit else ''
+
+    def is_zh(probe):
         if 'ssot_format: 5' in probe:
-            hit = F5_ENTRY_RE.search(probe)
-            ent = (hit.group(1) or hit.group(2)).strip() if hit else ''
+            ent = entry_name(probe)
             if ent: probe = probe.replace(ent, '')
         return any(k in probe for k in ('工作流', '长期 context', '保护规则', '回读', '本空间', '建库'))
     checked = set()
@@ -1337,8 +1322,7 @@ def check_blocks(r, root):
             r.info(path, f"managed block is {lang} while installed templates are {('zh' if is_zh(exp) else 'en')}; run the SSOT-CONTEXT installer with --check-block --lang {lang} to verify against {lang} templates")
             continue
         if fmt5:
-            hit = F5_ENTRY_RE.search(cur)
-            entry = (hit.group(1) or hit.group(2)).strip() if hit else ''
+            entry = entry_name(cur)
             if not entry or 'ENTRY' not in exp:
                 r.info(path, 'managed block comparison incomplete: ENTRY missing from block or template')
                 continue
@@ -1526,18 +1510,30 @@ def checked_documents(ssot, entry, r, shards_set=()):
             if path != entry and isfile(path) and local(path):
                 docs.add(path)
                 pending.append(path)
+    entry_links = []
     while pending and docs != selected:
         doc = pending.pop()
         for _, tgt in link_targets(read_text(doc)):
             if not local_link(tgt): continue
             path, _ = resolve(doc, tgt)
+            if selected is not None and doc == entry and path != doc and path.lower().endswith('.md') and inside(path, REPO_ROOT[0]):
+                entry_links.append(relpath(path, ssot))
             if path in docs or selected is not None and path not in selected: continue
             if path.lower().endswith('.md') and local(path) and isfile(path):
                 docs.add(path)
                 if selected is not None: pending.append(path)
     if selected is not None:
         for path in sorted(selected - docs):
-            r.error(path, 'selected owner must be an existing local Markdown file reachable through the selection')
+            hint, rel = '', relpath(path, ssot)
+            alt = normpath(join(REPO_ROOT[0], rel))
+            if local(path) and path.lower().endswith('.md'):
+                if isfile(path) and entry_links:
+                    parts = set(splitext(rel)[0].split(os.sep))
+                    ranked = sorted(set(entry_links), key=lambda k: (splitext(basename(k))[0] not in parts, k))
+                    hint = ' (include any linking shard/index in --owners, e.g. ' + ', '.join(ranked[:3]) + ')'
+                elif not lexists(path) and local(alt) and real_path(alt) == alt and isfile(alt):
+                    hint = f' (did you mean {relpath(alt, ssot)}?)'
+            r.error(path, 'selected owner must be an existing local Markdown file reachable through the selection' + hint)
         r.docs = docs
     yield from sorted(docs)
 
@@ -1598,36 +1594,31 @@ def main(argv):
     entry = selected if named_entry else join(ssot, 'README.md')
     GENERAL[0] = False
     legacy, shards, cold_set, text, meta = False, [], set(), None, None
-    if named_entry and isfile(entry) and inside(entry, space_root or real_path(ssot)):
-        text = read_text(entry)
-        meta = front_matter(text)
-        if meta.get('ssot_format') == '5':
-            GENERAL[0] = True
-            REPO_ROOT[0] = space_root or real_path(ssot)
+    f5_root = space_root or real_path(ssot)
+    if named_entry and isfile(entry) and inside(entry, f5_root):
+        text = read_text(entry); meta = front_matter(text)
+        if meta.get('ssot_format') == '5': GENERAL[0], REPO_ROOT[0] = True, f5_root
     if not isfile(entry): r.error(entry, 'missing SSOT/README.md (the entry every task starts from)')
     elif not local(entry):
         r.error(entry, 'README must belong to the same repository')
         if named_entry: return r.finish(entry)
     else:
-        if text is None:
-            text = read_text(entry)
-            meta = front_matter(text)
-            GENERAL[0] = meta.get('ssot_format') == '5'
+        if text is None: text = read_text(entry); meta = front_matter(text); GENERAL[0] = meta.get('ssot_format') == '5'
         if space_root and not GENERAL[0]: parser.error('--space-root requires a format-5 entry')
         if GENERAL[0]:
-            REPO_ROOT[0] = space_root or real_path(ssot)
+            REPO_ROOT[0] = f5_root
             if not scoped: r.info(entry, 'format 5: selected entry and direct local owners; external routes are not read')
-        selected_repo_readme = scoped and meta.get('ssot_format') == FORMAT and basename(entry) == 'README.md'
-        if named_entry and not (GENERAL[0] or selected_repo_readme):
+        f4_readme = scoped and meta.get('ssot_format') == FORMAT and basename(entry) == 'README.md'
+        if named_entry and not (GENERAL[0] or f4_readme):
             r.error(entry, 'a named entry file requires ssot_format: 5 or a format-4 README with --owners; otherwise pass the SSOT directory', 1)
             return r.finish(entry)
         if scoped:
             names = []
             for path in sorted(docs):
-                relative = relpath(path, ssot)
-                if not inside(path, REPO_ROOT[0]) or real_path(path) != normpath(join(entry_dir, relative)):
-                    parser.error(f'select a file inside the repository or space by its actual path: {relative}')
-                names.append(relative)
+                rel = relpath(path, ssot)
+                if not inside(path, REPO_ROOT[0]) or real_path(path) != normpath(join(entry_dir, rel)):
+                    parser.error(f'select a file inside the repository or space by its actual path: {rel}')
+                names.append(rel)
             r.info(entry, f"selected files: {', '.join(names)}. Other link targets and Git history excluded")
         if meta.get('ssot_format') in {FORMAT, '5'}:
             if not meta.get('language'): r.error(entry, 'front matter needs `language:` (for example en or zh-CN)', 1)
@@ -1647,14 +1638,14 @@ def main(argv):
     checkpoint = join(ssot, 'BOOTSTRAP.md')
     if not GENERAL[0] and not scoped and isfile(checkpoint): r.info(checkpoint, 'bootstrap is unfinished; continue it with ssot-bootstrap')
     shards_set = {path for path, _ in shards}
-    doc_cache = {path: st for path, st in shards}
+    doc_cache = dict(shards)
     if text is not None: doc_cache[entry] = text
     mentions, links, missing = [], [] if not scoped else None, [] if not scoped else None
     for doc in checked_documents(ssot, entry, r, shards_set):
         if not local(doc):
             r.error(doc, 'document leaves the repository (possibly through a symlink)')
             continue
-        text = doc_cache.get(doc) if doc in doc_cache else read_text(doc)
+        text = doc_cache[doc] if doc in doc_cache else read_text(doc)
         md = list(markdown_lines(text))
         sections = document_sections(text, md)
         if sections: r.sections[relpath(doc, r.root)] = sections
@@ -1663,7 +1654,7 @@ def main(argv):
         cold_info = check_bloat(r, doc, entry, ssot, text, shards_set, cold_set, md) if not legacy else None
         if cold_info != 'cold':
             c_start, c_inv = cold_info if isinstance(cold_info, tuple) else (None, ())
-            mentions.extend((doc, num, path, line) for num, path, line in path_mentions(ssot, doc, text, c_start, c_inv, md))
+            mentions.extend((doc, *hit) for hit in path_mentions(ssot, doc, text, c_start, c_inv, md))
         for num, tgt in link_targets(text, md):
             check_link(r, doc, num, tgt, links, missing)
         wrapped = list(hard_wrapped_paragraphs(text, md))

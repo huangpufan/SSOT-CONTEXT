@@ -380,6 +380,34 @@ class CheckerTest(unittest.TestCase):
         self.assertNotIn("OPENED EXCLUDED BODY", rejected.stderr)
         self.assertIn("reachable through the selection", rejected.stdout)
 
+    def test_owner_hints_do_not_open_unselected_shard_or_root_candidate(self):
+        self.valid()
+        entry = self.write("README.md", README + "\n[Index](invariants/webhooks.md)\n")
+        self.write("invariants/webhooks.md", "[Owner](../../docs/webhooks/admission.md)")
+        owner = os.path.join(self.repo, "docs", "webhooks", "admission.md")
+        os.makedirs(os.path.dirname(owner))
+        with open(owner, "w") as f:
+            f.write("# Admission")
+        observer = textwrap.dedent("""
+            import os, runpy, sys
+            entry, root, checker, name = sys.argv[1:]
+            def audit(event, args):
+                if event == "open" and isinstance(args[0], str):
+                    path = os.path.abspath(args[0])
+                    if path.startswith(root + os.sep) and path.endswith(".md") and path != entry:
+                        raise AssertionError("unselected read: " + path)
+            sys.addaudithook(audit)
+            sys.argv = [checker, entry, "--owners", name]
+            runpy.run_path(checker, run_name="__main__")
+        """)
+        for name, hint in [("../docs/webhooks/admission.md", "e.g. invariants/webhooks.md"),
+                           ("docs/webhooks/admission.md", "did you mean ../docs/webhooks/admission.md?")]:
+            result = subprocess.run([sys.executable, "-c", observer, entry, self.repo, CHECKER, name],
+                                    cwd=self.repo, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn(hint, result.stdout)
+            self.assertFalse(result.stderr, result.stderr)
+
     def test_unrecognized_named_entry_does_not_select_the_enclosing_directory(self):
         self.valid()
         self.write("other-space.md", "[Broken](unrelated-missing.md)\n")

@@ -91,7 +91,9 @@ python3 tests/test-codex-hook.py      # Codex hook tests
 python3 tests/test-session-audit.py   # offline session audit tests
 python3 tests/test-ssot-survey.py     # zero-token repository survey tests
 python3 -B tests/test-ssot-search.py  # zero-token search tests
-python3 -B tests/test-ssot-drift-scan.py # zero-token drift scan tests
+python3 -B tests/test-ssot-drift-scan.py # zero-token drift and command-target scan tests
+python3 -B tests/test-ssot-impact.py  # zero-token AST, invariant and bidirectional graph impact tests
+python3 -B tests/test-ssot-cli.py     # unified tools/ssot CLI hub tests
 python3 tests/test-ssot-shard.py      # zero-token lossless register shard and compaction verifier tests
 python3 tests/test-ssot-merge-driver.py # zero-token deterministic SSOT Markdown 3-way merge driver tests
 python3 tests/test-release-notes.py   # release metadata and changelog extraction

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,6 +25,11 @@ class ReleaseNotesTest(unittest.TestCase):
 
     def write(self, name, content):
         (self.root / name).write_text(content, encoding="utf-8")
+
+    def test_missing_argument_shows_usage(self):
+        result = subprocess.run([sys.executable, release_notes.__file__], cwd=self.root, capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr.strip(), b"usage: release-notes.py OUTPUT")
 
     def test_extracts_only_current_section(self):
         version, notes = release_notes.extract(self.root)

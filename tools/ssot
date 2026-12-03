@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Run SSOT tools from this checkout against the caller's working directory."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+
+TOOLS = Path(__file__).resolve().parent
+COMMANDS = {
+    'check': ('../skills/ssot-doctor/assets/scripts/ssot-check.py', 'read', 'Check context structure'),
+    'search': ('ssot-search.py', 'read; optional cache', 'Rank Markdown owner passages'),
+    'impact': ('ssot-impact.py', 'read', 'Trace a path, symbol or invariant'),
+    'backlinks': ('ssot-backlinks.py', 'read', 'Find explicit incoming Markdown links'),
+    'drift': ('ssot-drift-scan.py', 'read', 'Review drift and command targets'),
+    'shard': ('ssot-shard.py', 'write with --apply', 'Plan or apply invariant sharding'),
+    'survey': ('ssot-survey.py', 'read; optional --out', 'Inventory a repository'),
+    'audit': ('ssot-session-audit.py', 'read', 'Audit host-session logs (requires --host)'),
+    'sync-blocks': ('../install.sh', 'write unless --check', 'Synchronize existing marked instruction blocks'),
+}
+
+
+def sync_blocks(argv, as_json):
+    p = argparse.ArgumentParser(prog='ssot sync-blocks', allow_abbrev=False)
+    p.add_argument('--check', action='store_true', help='check without updating')
+    p.add_argument('--file', metavar='FILE', help='select one marked file')
+    p.add_argument('--json', action='store_true', help='report installer status, stdout and stderr')
+    args = p.parse_args(argv)
+    flag = '--check' if args.check else '--sync'
+    cmd = ['bash', str(TOOLS.parent / 'install.sh')]
+    if args.file is None:
+        cmd.append(flag + '-all')
+    else:
+        # Keep leading dashes literal for the installer's basename/dirname calls.
+        filename = './' + args.file if args.file.startswith('-') else args.file
+        cmd.extend([flag + '-block', filename])
+    os.environ['SOURCE_DIR'] = str(TOOLS.parent)
+    if as_json:
+        import subprocess
+        result = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
+        print(json.dumps(dict(command='sync-blocks', exit_code=result.returncode,
+                              stdout=result.stdout, stderr=result.stderr)))
+        return result.returncode
+    os.execvp(cmd[0], cmd)
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog='ssot', description=__doc__, add_help=False)
+    p.add_argument('--json', action='store_true')
+    p.add_argument('command', choices=COMMANDS, nargs='?')
+    split = argv.index('--') if '--' in argv else len(argv)
+    options, literal = argv[:split], argv[split:]
+    as_json = '--json' in options
+    options = [x for x in options if x != '--json']
+    if not options or options[0] in ('-h', '--help'):
+        if as_json:
+            print(json.dumps(dict(schema=1, commands={k: dict(access=a, description=d)
+                                 for k, (_, a, d) in COMMANDS.items()})))
+        else:
+            p.print_help()
+            for name, (_, access, purpose) in COMMANDS.items():
+                print(f'  {name:12} {purpose} [{access}]')
+        return 0
+    command = p.parse_args(options[:1]).command
+    args = options[1:]
+    os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
+    if command == 'sync-blocks':
+        return sync_blocks(args + literal, as_json)
+    backend = TOOLS / COMMANDS[command][0]
+    if not backend.is_file():
+        print(f'ssot: missing backend {backend.name}', file=sys.stderr)
+        return 3
+    if command == 'audit':
+        formats = [x for x in args if x == '--format' or x.startswith('--format=')]
+        if as_json and formats:
+            p.error('select --json or --format once')
+        if not formats:
+            args = ['--format', 'json' if as_json else 'text', *args]
+    elif as_json:
+        args = ['--json', *args]
+    if command == 'shard':
+        args.insert(0, 'shard')
+    os.execv(sys.executable, [sys.executable, str(backend), *args, *literal])
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

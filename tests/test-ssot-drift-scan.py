@@ -4,10 +4,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
+from unittest.mock import patch
 
 CLI = Path(__file__).resolve().parents[1] / 'tools/ssot-drift-scan.py'
 F4 = '---\nssot_format: 4\nreviewed_through: {}\n---\n'
@@ -61,6 +64,95 @@ class DriftScan(unittest.TestCase):
 
     def report(self, *args):
         return json.loads(self.invoke('--json', *args))
+
+    def commands(self, *args):
+        return self.report('--commands-only', '--top-k', '10', *args)
+
+    def test_all_node_managers_closed_script_keys(self):
+        self.write('CONTEXT.md', F5 + '[owner](owner.md)')
+        self.write('package.json', '{"scripts":{"test:unit":"ignored","new":"ignored"}}')
+        for manager in ('npm', 'pnpm', 'yarn'):
+            self.write('owner.md', '\n'.join(f'`{manager} run {target}`' for target in
+                                            ('test:unit', 'new', 'deleted', 'old', '$NAME'))
+                       + f'\n`{manager} --filter sub run missing`')
+            rows = self.commands()['commands']
+            self.assertEqual({r['target']: r['status'] for r in rows}, {
+                'test:unit': 'present', 'new': 'present', 'deleted': 'missing',
+                'old': 'missing', '$NAME': 'unknown', 'missing': 'unknown'})
+            self.assertTrue(all(r['owner'] == 'owner.md' for r in rows))
+        for invalid in ['{', '{"scripts":{},"scripts":{}}', '{"scripts":{"x":2}}']:
+            self.write('package.json', invalid)
+            self.assertTrue(all(r['status'] == 'unknown' for r in self.commands()['commands']))
+
+    def test_interpreters_and_unsafe_or_unknown_cwd(self):
+        self.write('pkg/sub dir/live.py', 'raise AssertionError')
+        (self.root / 'pkg/link').symlink_to(self.root / 'pkg/sub dir')
+        os.mkfifo(self.root / 'pkg/pipe')
+        for tool in ('python3', 'bash', 'sh'):
+            self.write('CONTEXT.md', F5 + '\n'.join(f'`{tool} {operand}`' for operand in
+                       ('"pkg/sub dir/live.py"', 'pkg/deleted', 'pkg/link/live.py', 'pkg/pipe', '$name',
+                        '-c code', '-m module')) + f'\n`cd "pkg/sub dir" && {tool} ./live.py`'
+                       + f'\n`cd absent && {tool} ./live.py`')
+            rows = {r['line']: r for r in self.commands()['commands']}
+            self.assertEqual([rows[k]['status'] for k in sorted(rows)], [
+                'present', 'missing', 'unknown', 'unknown', 'unknown', 'unknown', 'unknown',
+                'present', 'unknown'])
+            self.assertEqual(rows[11]['cwd'], 'pkg/sub dir')
+
+    def test_make_priority_open_world_and_no_execution(self):
+        self.write('Makefile', 'low: \n')
+        self.write('GNUmakefile', '.PHONY: lint\nall install: dep\n%.o: %.c\ninclude local.mk\n'
+                   '$(custom):\n\ttouch EXECUTED\n')
+        self.write('file', '')
+        self.write('CONTEXT.md', F5 + '\n'.join(f'`make {t}`' for t in
+                                               ['lint', 'all', 'install', 'low', 'file', 'new.o']))
+        self.assertEqual({r['target']: (r['manifest'], r['status']) for r in self.commands()['commands']},
+                         {t: ('GNUmakefile', 'present' if t in ('lint', 'all', 'install') else 'unknown')
+                          for t in ['lint', 'all', 'install', 'low', 'file', 'new.o']})
+        self.assertFalse((self.root / 'EXECUTED').exists())
+
+    def test_project_cli_current_removed_explicit_and_unowned(self):
+        self.write('pyproject.toml', '[project.scripts]\nformer="ops:old"\n')
+        self.repo()
+        self.write('pyproject.toml', '[project.scripts]\ncurrent="ops:new"\n')
+        self.write('SSOT/ops.md', '`current --flag`\n`former`\nproject command: `missing`\n`ls -al`')
+        got = {r['target']: r['status'] for r in self.report('--commands', '--top-k', '10')['commands']}
+        self.assertEqual(got, dict(current='present', former='missing', missing='missing', ls='unknown'))
+        self.write('pyproject.toml', '[bad')
+        self.assertTrue(all(r['status'] == 'unknown' for r in self.commands()['commands']))
+
+    def test_only_active_commands_keep_source_lines_and_bounded_counts(self):
+        self.write('CONTEXT.md', '---\nssot_format: 5\ntext: `sh ./front`\n---\n[ops](ops.md)')
+        self.write('ops.md', '<!-- `sh ./comment` -->\n> `sh ./quote`\n```text\nsh ./output\n```\n'
+                   '```bash\nsh ./first\nsh ./second\n```\n## Archive (cold): 2024\n`sh ./retired`')
+        self.write('.agents/skills/field/SKILL.md', '`sh ./third`\n<!-- ssot:cold -->\n`sh ./tail`')
+        self.write('.agents/skills/ssot-skip/SKILL.md', '`sh ./managed`')
+        self.write('restricted/secret.md', '`sh ./secret`')
+        report = self.commands()
+        self.assertEqual([(r['target'], r['line']) for r in report['commands']],
+                         [('./third', 1), ('./first', 7), ('./second', 8)])
+        short = self.report('--commands-only', '--top-k', '1')
+        self.assertEqual(len(short['commands']), 1)
+        self.assertEqual(short['coverage']['command_counts'], {'missing': 3, 'unknown': 0, 'present': 0})
+
+    def test_commands_only_no_child_and_one_manifest_parse(self):
+        self.write('CONTEXT.md', F5 + '`npm run a`\n`yarn run b`\n`pnpm run c`\n'
+                   '[excluded](restricted/secret.md)\n`cd restricted && python3 ./secret.py`')
+        self.write('restricted/secret.md', 'unread')
+        self.write('package.json', '{"scripts":{}}')
+        mod = runpy.run_path(str(CLI))
+        with closing(mod['survey'].Tree(self.root)) as tree:
+            scope = mod['impact'].Corpus(tree, [])
+            native = os.open
+            def audited(path, *args, **kwargs):
+                self.assertNotEqual(path, 'restricted')
+                return native(path, *args, **kwargs)
+            with patch.object(subprocess, 'Popen', side_effect=AssertionError('unexpected child')), \
+                    patch.object(os, 'open', side_effect=audited), patch.object(json, 'loads', wraps=json.loads) as loads:
+                report = mod['scan'](scope, None, None, 10, commands_only=True)
+            self.assertEqual(loads.call_count, 1)
+            self.assertEqual(report['coverage']['git'], 'skipped')
+            self.assertEqual(len(report['commands']), 4)
 
     def test_modified_deleted_renamed_and_routed_owner(self):
         self.repo('[owner](../docs/owner.md)\n')
@@ -276,6 +368,14 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         (self.root / '.git').rename(self.root / 'metadata')
         (self.root / '.git').symlink_to(self.root / 'metadata', target_is_directory=True)
         self.assertIn('unsafe Git metadata', self.report()['coverage']['unknowns'])
+
+    def test_make_variable_assignment_with_colon_is_not_target(self):
+        self.write('CONTEXT.md', F5 + 'Run `make FOO` and `make all`.\n')
+        self.write('Makefile', 'FOO = http://localhost:8080\nall:\n\t@echo ok\n')
+        by_target = {row['target']: row['status'] for row in self.commands()['commands']}
+        self.assertEqual(by_target, {'FOO': 'unknown', 'all': 'present'})
+        mod = runpy.run_path(str(CLI))
+        self.assertEqual(mod['make_rules']('FOO = http://localhost:8080\nall:\n\t@echo ok\n'), {'all'})
 
 
 if __name__ == '__main__':

@@ -158,13 +158,15 @@ SSOT-CONTEXT 支持两种模式：
 
 | 工具 | 用途 | 配置 / 用法 |
 |---|---|---|
+| [`tools/ssot`](./tools/ssot) | 统一零 token CLI 入口，路由 `check`、`search`、`impact`、`backlinks`、`drift`、`shard`、`survey`、`audit` 与 `sync-blocks`，支持 `--json`。 | 运行 `python3 tools/ssot --help` |
 | [`tools/ssot-precommit.sh`](./tools/ssot-precommit.sh) | 零 token Git 预提交守卫，对暂存的 context 变更运行 `ssot-check.py`（无关提交毫秒级跳过）。 | [预提交守卫配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-git-pre-commit-guard) |
 | [`tools/ssot-claude-hook.sh`](./tools/ssot-claude-hook.sh) | 零 token Claude Code `Stop` 与 `PreCompact` 钩子，提供回合结束机械检查与压缩前只读提醒。 | [Claude Code 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-claude-code-stop-and-precompact-hook) |
-| [`tools/ssot-codex-hook.sh`](./tools/ssot-codex-hook.sh) | 零 token Codex CLI `Stop` 钩子，遇机械错误以 JSON 阻断回传诊断并自带防死循环守卫。 | [Codex CLI 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-codex-cli-stop-hook) |
+| [`tools/ssot-codex-hook.sh`](./tools/ssot-codex-hook.sh) | 零 token Codex CLI `Stop`、只读提醒 `PreCompact` 与显式启用的失败封闭 `PreToolUse` 路径隔离钩子（`SSOT_HOOK_RESTRICTED_PATHS`，需宿主钩子信任）。 | [Codex CLI 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-codex-cli-stop-hook) |
 | [`tools/ssot-session-audit.py`](./tools/ssot-session-audit.py) | 离线、只读、隐私脱敏聚合审计显式传入的 Codex / DSH 会话日志，不接触默认主目录或网络。 | [会话审计用法](./docs/2026-11-24-install-maintenance.md#optional-offline-redacted-session-audit-cli) |
+| [`tools/ssot-impact.py`](./tools/ssot-impact.py) | 零 token、`O_NOFOLLOW` 沙箱化影响面追踪器，联合 Python AST（含别名与局部遮蔽识别）+ JS/TS/Go/Rust/Shell 词法扫描、双向 Markdown 链接、不变量分片与隐藏 `.*/skills/`。 | 运行 `python3 tools/ssot-impact.py --help` |
 | [`tools/ssot-backlinks.py`](./tools/ssot-backlinks.py) | 移动或修订文档前，在显式授权的 Markdown 源文件范围内做确定性工作树反向链接查询。 | 运行 `python3 tools/ssot-backlinks.py --help` |
-| [`tools/ssot-search.py`](./tools/ssot-search.py) | 零 token、`O_NOFOLLOW` 沙箱化的中英结构化 BM25 检索器（默认跳过冷归档、自动附带 1 跳关联链接、零后台索引开销，适合百文件级大仓）。 | 运行 `python3 tools/ssot-search.py --help` |
-| [`tools/ssot-drift-scan.py`](./tools/ssot-drift-scan.py) | 零 token 只读漂移摘要器，一次扫描代码联动变更、`fix:`/`revert:` 保护候选、过时隐藏 `.*/skills/` 与膨胀温层二级标题。 | 运行 `python3 tools/ssot-drift-scan.py --help` |
+| [`tools/ssot-search.py`](./tools/ssot-search.py) | 零 token、`O_NOFOLLOW` 沙箱化的中英结构化 BM25 检索器（默认跳过冷读标题与 `<!-- ssot:cold -->` 边界、自动附带 1 跳关联链接、零后台索引开销，适合百文件级大仓）。 | 运行 `python3 tools/ssot-search.py --help` |
+| [`tools/ssot-drift-scan.py`](./tools/ssot-drift-scan.py) | 零 token 只读漂移摘要器，一次扫描代码联动变更、`fix:`/`revert:` 保护候选、过时隐藏 `.*/skills/`、膨胀温层二级标题与已失效的文档验证命令目标（`--commands` / `--commands-only`）。 | 运行 `python3 tools/ssot-drift-scan.py --help` |
 | [`tools/ssot-survey.py`](./tools/ssot-survey.py) | 零 token 受限只读仓库勘测器（一次汇总文档与标题树、CI 命令、隐藏 `.*/skills/`、Codex 32 KB 链与 Git fix/revert 保护候选）。 | 运行 `python3 tools/ssot-survey.py --help` |
 | [`tools/ssot-shard.py`](./tools/ssot-shard.py) | 零 token 无损不变量分片器（支持 `--by-prefix` / `--by-topic` / `--by-owner`）、跨文档反链更新与 `verify-compaction` 校验。 | 运行 `python3 tools/ssot-shard.py --help` |
 | [`tools/ssot-merge-driver.py`](./tools/ssot-merge-driver.py) | 零 token 确定性 Git 三方合并驱动，自动合并并行分支对不变量表、任务路由表与地图列表的互斥新增（遇冲突失败封闭）。 | 运行 `python3 tools/ssot-merge-driver.py --print-config` |

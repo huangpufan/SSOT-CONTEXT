@@ -31,6 +31,9 @@ def extract(root: Path) -> tuple[str, str]:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("usage: release-notes.py OUTPUT", file=sys.stderr)
+        sys.exit(2)
     try:
         version, notes = extract(Path.cwd())
         Path(sys.argv[1]).write_text(notes, encoding="utf-8")

@@ -152,12 +152,13 @@ For Claude Code repositories that want deterministic mechanical checks before a 
 
 ## Optional zero-token Codex CLI Stop hook
 
-For Codex CLI (`0.172.0+` with the stable `hooks` feature enabled), wire the opt-in [`tools/ssot-codex-hook.sh`](../tools/ssot-codex-hook.sh) adapter (sharing zero-duplication check logic with the Claude hook via `tools/ssot-hook-common.sh`) in `$CODEX_HOME/hooks.json` or a trusted project `.codex/hooks.json`. It honors `stop_hook_active: true` by emitting `{}` and exiting `0` to prevent loops, honors the payload `cwd`, skips unrelated edits cleanly with `{}` and zero plain-text noise, and emits `{"decision":"block","reason":"..."}` (exit `0`) when `ssot-check.py` reports mechanical errors or a tracked SSOT/Format-5 entry is deleted.
+For Codex CLI (`0.172.0+` / `0.173.0+` with the stable `hooks` feature enabled and host hook trust granted), wire the opt-in [`tools/ssot-codex-hook.sh`](../tools/ssot-codex-hook.sh) adapter (sharing zero-duplication check logic with the Claude hook via `tools/ssot-hook-common.sh`) in `$CODEX_HOME/hooks.json` or a trusted project `.codex/hooks.json`. In default `stop` mode it honors `stop_hook_active: true` by emitting `{}` and exiting `0` to prevent loops, honors payload `cwd`, skips unrelated edits cleanly with `{}` and zero plain-text noise, and emits `{"decision":"block","reason":"..."}` (exit `0`) when `ssot-check.py` reports mechanical errors or a tracked SSOT/Format-5 entry is deleted. In `pre-compact` mode it emits an advisory `systemMessage` reminder naming the active entry without running the checker or blocking compaction. In opt-in `pre-tool` mode (`SSOT_HOOK_RESTRICTED_PATHS='["restricted"]'` and optional `SSOT_HOOK_ROOT`), it evaluates `PreToolUse` payloads fail-closed for audited `Bash`, `apply_patch`, and `mcp__filesystem__*` inputs (`9/9` offline protocol tests); note that Codex `0.173.0` requires persisted per-hook `trusted_hash` entries in `config.toml` and live `PreToolUse` execution under headless `codex exec` was not triggered in our ephemeral probe, so verify live hook firing in your interactive Codex setup before relying on it for hard isolation.
 
 ```json
 {
   "hooks": {
-    "Stop": [{ "hooks": [{ "type": "command", "command": "/path/to/SSOT-CONTEXT/tools/ssot-codex-hook.sh" }] }]
+    "Stop": [{ "hooks": [{ "type": "command", "command": "/path/to/SSOT-CONTEXT/tools/ssot-codex-hook.sh stop" }] }],
+    "PreCompact": [{ "hooks": [{ "type": "command", "command": "/path/to/SSOT-CONTEXT/tools/ssot-codex-hook.sh pre-compact" }] }]
   }
 }
 ```
