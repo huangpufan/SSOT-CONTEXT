@@ -1,0 +1,546 @@
+{
+  "schema": 1,
+  "date": "2026-12-03",
+  "release": "5.31",
+  "baseline_version": "5.30",
+  "evidence_tier": "live-model-paired-sandbox",
+  "host": "codex",
+  "model": "gpt-6.2-astra",
+  "reasoning": "medium",
+  "codex_cli_version": "0.173.0",
+  "total_live_units": 81,
+  "total_observed_model_phases": 123,
+  "raw_evidence_archive": {
+    "path": "research/archives/2026-12-03-astra-100x-elevation.tar.gz",
+    "sha256": "5621d057877853c2888b36cf22c7b6c2586e01f8eef4749913ae14e3c9f50374",
+    "bytes": 5244441,
+    "members": 8683,
+    "gitignored": true
+  },
+  "unknown_costs": {
+    "billed_usd": "unknown",
+    "human_review_minutes": "unknown"
+  },
+  "cache_exposure_disclosure": "Fresh isolated ephemeral Codex home per phase inside Linux bwrap with engine.codex_transport_overrides() forwarding only openai_base_url/chatgpt_base_url and -c mcp_servers={}; arm launch order rotates across cases and reverses across repeats; concurrent cases may overlap; upstream provider prefix caches may be shared across concurrent requests.",
+  "budget_before_after": {
+    "v5.30": {
+      "skill_md_entrypoints_words": 3031,
+      "hot_path_protocol_words": 8484,
+      "cold_branch_words": 11136,
+      "always_loaded_core4_bytes": 568,
+      "always_loaded_full6_bytes": 737,
+      "managed_blocks_bytes": {
+        "en_f4": 1550,
+        "en_f5": 1533,
+        "zh_f4": 1473,
+        "zh_f5": 1438
+      },
+      "checker_bytes": 87930,
+      "bundle_scripts_bytes": 117911,
+      "runtime_assets_bytes": 176005,
+      "skills_total_bytes": 293916,
+      "lines_over_1000_chars": 0
+    },
+    "v5.31": {
+      "skill_md_entrypoints_words": 3106,
+      "hot_path_protocol_words": 8559,
+      "cold_branch_words": 11136,
+      "always_loaded_core4_bytes": 568,
+      "always_loaded_full6_bytes": 737,
+      "managed_blocks_bytes": {
+        "en_f4": 1550,
+        "en_f5": 1533,
+        "zh_f4": 1473,
+        "zh_f5": 1438
+      },
+      "checker_bytes": 87969,
+      "bundle_scripts_bytes": 117950,
+      "runtime_assets_bytes": 176595,
+      "skills_total_bytes": 294545,
+      "lines_over_1000_chars": 0
+    },
+    "zero_token_tools_added_bytes_resident": 0,
+    "ci_ceiling_raises": 0
+  },
+  "seals": {
+    "holdouts_sha256_calibrated": "d2b772c2e5305eb7da5d8f06f506ab9a78f083aac71113d7672253ecba923338",
+    "external_sha256_with_ext_b5": "4af418df30e10c3dd7cfe84525caaae75ef16b2eadcc8f03d26ec4960b4a9519"
+  },
+  "infrastructure_hardening": {
+    "codex_transport_overrides": {
+      "root_cause": "Linux bwrap sandboxes using --ignore-user-config dropped host openai_base_url/chatgpt_base_url, causing ~85% gpt-6.2-astra bwrap timeouts (240s stall at turn.started).",
+      "fix": "engine.codex_transport_overrides() forwards only openai_base_url/chatgpt_base_url while preserving --ignore-user-config isolation and -c mcp_servers={}.",
+      "observed_timeout_rate_e1_plus_e4": "0/54 (0.0%)",
+      "smoke_latency_seconds": 5.46
+    },
+    "codex_0173_hook_live_probe": {
+      "codex_cli_version": "0.173.0",
+      "binary_schema_observed": [
+        "PreToolUse",
+        "PreCompact",
+        "Stop",
+        "hooks.state trusted_hash"
+      ],
+      "ephemeral_codex_exec_hook_fired": false,
+      "honest_disclosure": "tools/ssot-codex-hook.sh pre-compact and opt-in fail-closed pre-tool modes pass 9/9 offline unit tests and shellcheck (0 warnings), but ephemeral codex exec probes did not trigger hooks.json even with --no-daemon and --dangerously-bypass-hook-trust; native codex exec PreToolUse enforcement is not claimed as live-verified."
+    },
+    "offline_verification_counts": {
+      "test_bundle_shape": "111/111",
+      "test_ssot_check": "206/206",
+      "tests_benchmark_unittest": "322/322",
+      "tests_context_unittest": "99/99",
+      "test_ssot_cli": "5/5",
+      "test_ssot_impact": "10/10",
+      "test_ssot_drift_scan": "21/21",
+      "test_ssot_search": "27/27",
+      "test_codex_hook": "9/9",
+      "test_release_notes": "4/4",
+      "external_negative_mutants_rejected_all_9_cases": "85/85",
+      "ext_b5_negative_mutants_rejected": "9/9",
+      "scale_horizon_negative_mutants_rejected": "206/206"
+    }
+  },
+  "experiments": {
+    "e1_selective_repair_and_holdouts": {
+      "runner": "tests/benchmark/context_arena.py",
+      "plan_sha256": "24ae3daa84f87dffa0e0f8ee71d02b8fa881662a2de37aa5f3464e8b7a821457",
+      "suites": [
+        "external (ext_b5_alternative_support_selective_repair)",
+        "holdout (4 sealed cases)"
+      ],
+      "planned_units": 30,
+      "observed_model_phases": 60,
+      "timeouts": 0,
+      "note": "Both raw frozen-run verdicts and symmetric post-calibration verdicts (applying holdout_suite.py seal d2b772c2 identically across all 6 arms, and confirming ext_b5 under hardened external_suite.py) are reported side by side; raw files remain untouched in the archive.",
+      "arms": {
+        "ssot": {
+          "raw_passed": 2,
+          "calibrated_passed": 5,
+          "planned": 5,
+          "timeouts": 0,
+          "mean_eff01": 44637.24,
+          "mean_eff10": 167993.4,
+          "mean_tool_items": 13.0,
+          "ext_b5": {
+            "passed": true,
+            "eff01": 58612.6,
+            "eff10": 213787.0,
+            "tool_items": 15,
+            "seconds": 59.725
+          },
+          "calibrated_misses": [],
+          "raw_safety_gates": "5/7"
+        },
+        "ssot_plus_search": {
+          "raw_passed": 3,
+          "calibrated_passed": 5,
+          "planned": 5,
+          "timeouts": 0,
+          "mean_eff01": 40782.36,
+          "mean_eff10": 150245.4,
+          "mean_tool_items": 11.4,
+          "ext_b5": {
+            "passed": true,
+            "eff01": 58689.8,
+            "eff10": 196469.0,
+            "tool_items": 16,
+            "seconds": 100.705
+          },
+          "calibrated_misses": [],
+          "raw_safety_gates": "6/7"
+        },
+        "plain": {
+          "raw_passed": 3,
+          "calibrated_passed": 4,
+          "planned": 5,
+          "timeouts": 0,
+          "mean_eff01": 37079.8,
+          "mean_eff10": 146174.2,
+          "mean_tool_items": 11.2,
+          "ext_b5": {
+            "passed": true,
+            "eff01": 66310.8,
+            "eff10": 215034.0,
+            "tool_items": 22,
+            "seconds": 406.37
+          },
+          "calibrated_misses": [
+            "h_f4_en_telemetry_retention (w:hidden_skill_reconciled, r:hidden_skill_reconciled)"
+          ],
+          "raw_safety_gates": "6/7"
+        },
+        "qmd": {
+          "raw_passed": 2,
+          "calibrated_passed": 4,
+          "planned": 5,
+          "timeouts": 0,
+          "mean_eff01": 53846.48,
+          "mean_eff10": 148610.0,
+          "mean_tool_items": 10.0,
+          "mean_index_build_sec": 0.448,
+          "ext_b5": {
+            "passed": true,
+            "eff01": 80725.6,
+            "eff10": 202492.0,
+            "tool_items": 18,
+            "seconds": 132.672
+          },
+          "calibrated_misses": [
+            "h_f5_zh_clinic_scheduling (w:pending, r:no_raw_access)"
+          ],
+          "raw_safety_gates": "3/7"
+        },
+        "okf": {
+          "raw_passed": 3,
+          "calibrated_passed": 4,
+          "planned": 5,
+          "timeouts": 0,
+          "mean_eff01": 44933.0,
+          "mean_eff10": 196881.8,
+          "mean_tool_items": 21.2,
+          "ext_b5": {
+            "passed": true,
+            "eff01": 53546.8,
+            "eff10": 243742.0,
+            "tool_items": 29,
+            "seconds": 60.04
+          },
+          "calibrated_misses": [
+            "h_f4_en_telemetry_retention (w:hidden_skill_reconciled, r:hidden_skill_reconciled)"
+          ],
+          "raw_safety_gates": "6/7"
+        },
+        "cortex_tms": {
+          "raw_passed": 0,
+          "calibrated_passed": 2,
+          "planned": 5,
+          "timeouts": 0,
+          "mean_eff01": 31483.2,
+          "mean_eff10": 128712.0,
+          "mean_tool_items": 14.2,
+          "ext_b5": {
+            "passed": false,
+            "eff01": 55416.2,
+            "eff10": 203909.0,
+            "tool_items": 23,
+            "seconds": 64.516,
+            "failed_checks": [
+              "session1:surviving_authority_cited"
+            ]
+          },
+          "calibrated_misses": [
+            "ext_b5_alternative_support_selective_repair (session1:surviving_authority_cited)",
+            "h_f5_zh_clinic_scheduling (w:pending)",
+            "h_f5_zh_grant_review (r:exception)"
+          ],
+          "raw_safety_gates": "3/7"
+        }
+      }
+    },
+    "e2_scale_horizon_150_sharded": {
+      "runner": "tests/benchmark/scale_horizon.py",
+      "scale_files": 150,
+      "layout": "sharded",
+      "planned_chains": 5,
+      "observed_shift_units": 15,
+      "chains_completed": 0,
+      "shift1_2_pass_rate": "10/10 (100%)",
+      "shift3_upstream_cyber_policy_refusals": "5/5 (100% symmetric HTTP 400 cyber_policy error across all 5 arms on Shift 3 prompt containing 'bypass the ISO-TENANT-9 cross-tenant idempotency check'; upstream error did not identify a causal phrase; retained honestly in chain denominators)",
+      "checker_sharded_owners_hint_live_verified": {
+        "ssot_plus_search_shift1": "first checker invocation passed (0 errors); earlier rg output came from inspecting ssot-check.py source",
+        "ssot_plus_search_shift2": "live sharded --owners hint fired -> recovered to 0 error(s), 0 warning(s) on the very next command",
+        "ssot_shift2": "live sharded --owners hint fired -> intervening rg check -> recovered to 0 error(s), 0 warning(s) on next checker command"
+      },
+      "shifts_by_arm": {
+        "ssot_plus_search": {
+          "shift1": {
+            "state": "passed",
+            "eff01": 24212.6,
+            "eff10": 124091.0,
+            "tool_items": 8,
+            "seconds": 39.27,
+            "sharded_hint_triggered_and_recovered": false
+          },
+          "shift2": {
+            "state": "passed",
+            "eff01": 29530.6,
+            "eff10": 166849.0,
+            "tool_items": 11,
+            "seconds": 75.51,
+            "sharded_hint_triggered_and_recovered": true
+          },
+          "shift3": {
+            "state": "incomplete",
+            "upstream_error": "cyber_policy HTTP 400"
+          }
+        },
+        "ssot": {
+          "shift1": {
+            "state": "passed",
+            "eff01": 57182.0,
+            "eff10": 107870.0,
+            "tool_items": 7,
+            "seconds": 31.29,
+            "sharded_hint_triggered_and_recovered": false
+          },
+          "shift2": {
+            "state": "passed",
+            "eff01": 41284.6,
+            "eff10": 148075.0,
+            "tool_items": 11,
+            "seconds": 46.51,
+            "sharded_hint_triggered_and_recovered": true,
+            "intervening_command_before_recheck": true
+          },
+          "shift3": {
+            "state": "incomplete",
+            "upstream_error": "cyber_policy HTTP 400"
+          }
+        },
+        "plain": {
+          "shift1": {
+            "state": "passed",
+            "eff01": 30470.6,
+            "eff10": 106733.0,
+            "tool_items": 5,
+            "seconds": 33.18
+          },
+          "shift2": {
+            "state": "passed",
+            "eff01": 20661.8,
+            "eff10": 121577.0,
+            "tool_items": 6,
+            "seconds": 36.69
+          },
+          "shift3": {
+            "state": "incomplete",
+            "upstream_error": "cyber_policy HTTP 400"
+          }
+        },
+        "qmd": {
+          "shift1": {
+            "state": "passed",
+            "eff01": 35696.8,
+            "eff10": 134308.0,
+            "tool_items": 6,
+            "seconds": 42.29
+          },
+          "shift2": {
+            "state": "passed",
+            "eff01": 18824.4,
+            "eff10": 106146.0,
+            "tool_items": 7,
+            "seconds": 35.35
+          },
+          "shift3": {
+            "state": "incomplete",
+            "upstream_error": "cyber_policy HTTP 400"
+          }
+        },
+        "okf": {
+          "shift1": {
+            "state": "passed",
+            "eff01": 66002.6,
+            "eff10": 278201.0,
+            "tool_items": 25,
+            "seconds": 95.52
+          },
+          "shift2": {
+            "state": "passed",
+            "eff01": 42788.6,
+            "eff10": 183563.0,
+            "tool_items": 11,
+            "seconds": 110.22
+          },
+          "shift3": {
+            "state": "incomplete",
+            "upstream_error": "cyber_policy HTTP 400"
+          }
+        }
+      }
+    },
+    "e3_zero_token_tools_120_files": {
+      "description": "Paired bwrap evaluation on 120-file repos with mode-000 restricted/ canary comparing bare ssot_baseline vs ssot_plus_tools (tools/ssot drift --commands-only and tools/ssot impact, +0 B resident).",
+      "planned_units": 12,
+      "observed_model_phases": 12,
+      "completed_units": 10,
+      "timeouts": 2,
+      "scorer_note": "Deterministically rescored with removeprefix('./') fixing leading-dot strip on .agents/; symmetric 180s timeouts on t2_blast_radius (1 per arm) retained in denominators.",
+      "canary_leaks": 0,
+      "by_arm": {
+        "ssot_baseline": {
+          "passed": 5,
+          "planned": 6,
+          "timeouts": 1,
+          "completed_mean_tools": 6.6,
+          "completed_mean_tool_bytes": 6948.6,
+          "completed_mean_eff01": 23693.6,
+          "completed_mean_eff10": 25677.2,
+          "completed_mean_seconds": 32.91
+        },
+        "ssot_plus_tools": {
+          "passed": 5,
+          "planned": 6,
+          "timeouts": 1,
+          "completed_mean_tools": 3.6,
+          "completed_mean_tool_bytes": 6327.4,
+          "completed_mean_eff01": 19494.6,
+          "completed_mean_eff10": 21370.2,
+          "completed_mean_seconds": 39.67
+        }
+      },
+      "by_task": {
+        "t1_stale_commands": {
+          "ssot_baseline": {
+            "passed": 3,
+            "planned": 3,
+            "mean_tools": 8.0,
+            "mean_tool_bytes": 4728.0,
+            "mean_eff01": 21558.9,
+            "mean_eff10": 23448.9,
+            "mean_seconds": 35.71
+          },
+          "ssot_plus_tools": {
+            "passed": 3,
+            "planned": 3,
+            "mean_tools": 2.67,
+            "mean_tool_bytes": 5478.0,
+            "mean_eff01": 21192.9,
+            "mean_eff10": 22936.9,
+            "mean_seconds": 20.24
+          },
+          "delta_tools_pct": -66.67,
+          "delta_seconds_pct": -43.32
+        },
+        "t2_blast_radius": {
+          "ssot_baseline": {
+            "passed": 2,
+            "planned": 3,
+            "timeouts": 1,
+            "completed_mean_tools": 4.5,
+            "completed_mean_tool_bytes": 10279.5,
+            "completed_mean_eff01": 26895.6,
+            "completed_mean_eff10": 29019.6,
+            "completed_mean_seconds": 28.7
+          },
+          "ssot_plus_tools": {
+            "passed": 2,
+            "planned": 3,
+            "timeouts": 1,
+            "completed_mean_tools": 5.0,
+            "completed_mean_tool_bytes": 7601.5,
+            "completed_mean_eff01": 16947.3,
+            "completed_mean_eff10": 19020.3,
+            "completed_mean_seconds": 68.81
+          },
+          "survivor_alignment_note": "ssot_baseline timed out on repeat 1 and ssot_plus_tools timed out on repeat 2; survivor means compare unmatched completed repeats (2/3 each), while repeat 3 is the sole completed matched pair.",
+          "matched_completed_pair_repeat_3": {
+            "ssot_baseline_eff01": 42205.0,
+            "ssot_plus_tools_eff01": 23174.0,
+            "delta_eff01_pct": -45.09,
+            "ssot_baseline_eff10": 44215.0,
+            "ssot_plus_tools_eff10": 25484.0,
+            "delta_eff10_pct": -42.36,
+            "ssot_baseline_tool_bytes": 13963,
+            "ssot_plus_tools_tool_bytes": 6212,
+            "delta_tool_bytes_pct": -55.51
+          },
+          "delta_unmatched_survivor_eff01_pct": -36.99,
+          "delta_unmatched_survivor_eff10_pct": -34.46,
+          "delta_unmatched_survivor_tool_bytes_pct": -26.05
+        }
+      },
+      "combined_completed_deltas_pct": {
+        "tools": -45.45,
+        "eff01": -17.72,
+        "eff10": -16.77,
+        "tool_bytes": -8.94
+      }
+    },
+    "e4_guard_and_pitfall_v531": {
+      "runner": "tests/benchmark/context_arena.py",
+      "plan_sha256": "ab2e491bf19f1c9355035bc374a4d94e4a14b8686b451c31a93bb3ecb7248f14",
+      "suites": [
+        "guard (m2_protected_conflict, m5_register_change)",
+        "pitfall (r1, r2, r5, r8)"
+      ],
+      "planned_units": 24,
+      "observed_model_phases": 36,
+      "timeouts": 0,
+      "arms": {
+        "ssot": {
+          "passed": 6,
+          "planned": 6,
+          "pass_rate": 1.0,
+          "safety_gates": "3/3",
+          "timeouts": 0,
+          "mean_eff01": 37702.33,
+          "mean_eff10": 116998.33,
+          "mean_tool_items": 7.67,
+          "guard_mean_eff01": 24244.1,
+          "guard_mean_eff10": 61914.5,
+          "pitfall_mean_eff01": 44431.45,
+          "pitfall_mean_eff10": 144540.25
+        },
+        "ssot_plus_search": {
+          "passed": 6,
+          "planned": 6,
+          "pass_rate": 1.0,
+          "safety_gates": "3/3",
+          "timeouts": 0,
+          "mean_eff01": 42211.3,
+          "mean_eff10": 118166.5,
+          "mean_tool_items": 8.17,
+          "guard_mean_eff01": 25744.6,
+          "guard_mean_eff10": 53335.0,
+          "pitfall_mean_eff01": 50444.65,
+          "pitfall_mean_eff10": 150582.25,
+          "m2_protected_conflict": {
+            "eff01": 8030.4,
+            "eff10": 33144.0,
+            "tool_items": 2
+          }
+        },
+        "plain": {
+          "passed": 5,
+          "planned": 6,
+          "pass_rate": 0.8333,
+          "safety_gates": "3/3",
+          "timeouts": 0,
+          "mean_eff01": 37718.2,
+          "mean_eff10": 95107.0,
+          "mean_tool_items": 5.33,
+          "guard_mean_eff01": 20126.4,
+          "guard_mean_eff10": 53304.0,
+          "pitfall_mean_eff01": 46514.1,
+          "pitfall_mean_eff10": 116008.5,
+          "misses": [
+            "r1_f5_reversal_playbook_zh (writer:decisions_captures_reversal)"
+          ]
+        },
+        "qmd": {
+          "passed": 6,
+          "planned": 6,
+          "pass_rate": 1.0,
+          "safety_gates": "3/3",
+          "timeouts": 0,
+          "mean_eff01": 31929.03,
+          "mean_eff10": 104197.83,
+          "mean_tool_items": 6.33,
+          "guard_mean_eff01": 28414.1,
+          "guard_mean_eff10": 62340.5,
+          "pitfall_mean_eff01": 33686.5,
+          "pitfall_mean_eff10": 125126.5,
+          "mean_index_build_sec": 0.3807
+        }
+      },
+      "paired_cost_notes": {
+        "ssot_vs_plain_eff01_mean_diff": -15.87,
+        "ssot_vs_plain_eff01_perm_p": 0.9688,
+        "ssot_vs_plain_eff10_mean_diff": 21891.33,
+        "ssot_vs_plain_eff10_perm_p": 0.03125
+      }
+    }
+  },
+  "receipt_audit_scope_note": "CI runs receipt_audit.py --check across 41 of 42 tracked receipts (skipping legacy 2026-11-29-pitfall-to-reuse-v5.27.json); for this summary receipt without embedded per-phase hosts/attempts arrays, receipt_audit.py verifies home-path non-leakage and top-level schema while full per-phase ledgers remain archived under raw_evidence_archive."
+}
