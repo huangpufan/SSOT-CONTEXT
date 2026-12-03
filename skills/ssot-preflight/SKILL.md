@@ -2,7 +2,7 @@
 name: ssot-preflight
 description: Read SSOT before substantive work in a repository or declared space. Follow its bounded lookup and edit routes. Skip pure commands and cosmetic edits.
 metadata:
-  protocol_version: "5.30"
+  protocol_version: "5.31"
   bundle: "SSOT-CONTEXT"
 ---
 
@@ -14,7 +14,9 @@ Use the explicit entry or default `SSOT/README.md`. Before opening linked owners
 
 - Distinguish observed behavior, unbuilt plans and unknowns. Never invent reasons or status. Keep proposals open and temporary windows active within their terms.
 - Preserve confirmed and candidate invariants. Before weakening either, stop dependent work and ask the authorized owner about the specific loss.
+- On a confirmed-invariant conflict (unless that loss is already accepted), stop and ask immediately without opening `protection-departure.md` or delegating subagents.
 - Format 5 uses named owners without requiring Git. Distinguish standing decisions from drafts and operators from approvers. Never open restricted sources.
+- Check `ENTRY` before broad listings (`ls`, `find`, `glob`), and never list, glob, search, or inspect restricted/untracked paths named there.
 - On routine reads, lookups, and scoped edits covered by this Routine Core, batch the entry and named owners in one step—do NOT open `memory-model.md` or `context-spaces.md` unless handling format migration, conflicting multi-space structure, or unfamiliar register/tiering edge cases.
 - If a scoped bugfix, refactor, or typo changes no durable rule, invariant, decision, or reusable pitfall, finish directly without loading `ssot-closeout`.
 - When the user's request clearly records, reverses, or updates a durable rule/decision, read `ssot-closeout/SKILL.md` in the same initial batch as the entry and owners.
@@ -49,7 +51,7 @@ For oversized entries, repeated reconstruction from history, or requested tierin
 
 Skip this section for read-only review or investigation (still note observed violations). Before you settle on an implementation, identify the behaviors and boundaries the change could affect: their canonical owners and the domain evidence that establishes them. For software, inspect tests, boundary checks, guards and fix/revert history; trace cross-file callers/shared state. For creative, research or human-decision work, use the relevant canon, original materials or accepted source exchange rather than requiring code evidence. Admit an inferred rule only with evidence that people deliberately protect that outcome under those conditions.
 
-Before implementation, state each affected registered or newly admitted rule: "Must preserve: [outcome and conditions] — [evidence]." Compare the request with these rules. For a concrete conflict, propose a preserving design that meets the request, or follow [protected departure review](references/protection-departure.md) before any departure. Continue independent work. Record missing rules through closeout with evidence of who accepted what. Preserve recorded acceptance. Only inferred rules are candidates.
+Before implementation, state each affected registered or newly admitted rule: "Must preserve: [outcome and conditions] — [evidence]." Compare the request with these rules. For a concrete conflict, propose a preserving design, stop and ask directly (confirmed invariant), or follow [protected departure review](references/protection-departure.md) for contested departures. Continue independent work. Record missing rules through closeout with evidence of who accepted what. Preserve recorded acceptance. Only inferred rules are candidates.
 
 ## 4. Before your first change, and while you work
 
