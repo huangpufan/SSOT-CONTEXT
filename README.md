@@ -48,7 +48,7 @@ set -o pipefail
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --quickstart --scope project --lang en
 ```
 
-The script installs the skills and prints the instruction block without editing your files or creating `SSOT/`. Merge the block following [install guide step 4](./INSTALL.md#4-wire-the-skills-into-the-repos-agent-instructions-file), which also covers general spaces.
+The script installs the skills and companion CLI, then prints the instruction block without editing your files or creating `SSOT/`. Merge the block following [install guide step 4](./INSTALL.md#4-wire-the-skills-into-the-repos-agent-instructions-file), which also covers general spaces.
 
 </details>
 
@@ -158,7 +158,7 @@ Everything under [`tools/`](./tools/) lives outside `skills/`, adding **zero byt
 
 | Tool | Purpose | Setup / usage |
 |---|---|---|
-| [`tools/ssot`](./tools/ssot) | Unified zero-token CLI hub routing `check`, `search`, `impact`, `backlinks`, `drift`, `shard`, `survey`, `audit`, and `sync-blocks` with optional `--json`. | Run `python3 tools/ssot --help` |
+| [`tools/ssot`](./tools/ssot) | Unified zero-token CLI hub routing `check`, `search`, `impact`, `backlinks`, `drift`, `shard`, `survey`, `audit`, and `sync-blocks` with optional `--json`. | Quickstart installs `<agent>/ssot-tools/ssot` beside the skills (+0 B always-loaded). Run the printed path with `--help`, or `python3 tools/ssot --help` in a checkout. Block sync uses the installer. |
 | [`tools/ssot-precommit.sh`](./tools/ssot-precommit.sh) | Zero-token Git pre-commit guard running `ssot-check.py` on staged context changes (skips unrelated commits in milliseconds). | [Pre-commit guard setup](./docs/2026-11-24-install-maintenance.md#optional-zero-token-git-pre-commit-guard) |
 | [`tools/ssot-claude-hook.sh`](./tools/ssot-claude-hook.sh) | Zero-token Claude Code `Stop` and `PreCompact` hooks for turn-end mechanical checks and pre-compaction reminders. | [Claude Code hook setup](./docs/2026-11-24-install-maintenance.md#optional-zero-token-claude-code-stop-and-precompact-hook) |
 | [`tools/ssot-codex-hook.sh`](./tools/ssot-codex-hook.sh) | Zero-token Codex CLI `Stop`, advisory `PreCompact`, and opt-in fail-closed `PreToolUse` path-confinement hook (`SSOT_HOOK_RESTRICTED_PATHS`, requires host hook trust). | [Codex CLI hook setup](./docs/2026-11-24-install-maintenance.md#optional-zero-token-codex-cli-stop-hook) |
@@ -203,10 +203,11 @@ curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/instal
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --sync-all
 ```
 
-Updating preserves symlinked installs, never rewrites your context documents, and never forces format-4 repositories to convert to format 5. Uninstalling removes only the skill bundle and preserves generated `SSOT/` docs and unrelated skills. See the [maintenance guide](./INSTALL.md#update-or-remove-an-existing-installation) for multi-agent flags, local checkouts, [interrupted-install recovery](./INSTALL.md#failed-or-interrupted-replacement), [2.x / 3.x migration](./INSTALL.md#upgrading-from-2x-or-3x-to-40), and [rename compatibility](./INSTALL.md#project-rename-compatibility) (from the former name `SSOT-SKILL`).
+Updating preserves symlinked installs, never rewrites your context documents, and never forces format-4 repositories to convert to format 5. Uninstall removes the bundle skills and, after the last SSOT skill is gone, the owned toolkit. Generated `SSOT/` docs and unrelated skills are preserved. See the [maintenance guide](./INSTALL.md#update-or-remove-an-existing-installation) for multi-agent flags, local checkouts, [interrupted-install recovery](./INSTALL.md#failed-or-interrupted-replacement), [2.x / 3.x migration](./INSTALL.md#upgrading-from-2x-or-3x-to-40), and [rename compatibility](./INSTALL.md#project-rename-compatibility) (from the former name `SSOT-SKILL`).
 
 ## Honest boundaries
 
+- **v5.30–v5.31 trials.** ContextArena compared 12 open-source approaches and controls. In the seven-arm Terra run, SSOT with and without search each passed 105/120 cases. The external suite seals nine cases with SHA-256 (pre-evolution floor 0/8 on the original eight). `scale_horizon` tests handoffs across shifts in a 150-file repository. [Living paper](./paper/LIVING-PAPER.md) · [Benchmark results](./tests/benchmark/README.md)
 - **No background collection or host enforcement.** Skills act only when the agent loads them and sees the input; they cannot delete copies outside their reach (Git history, backups, provider logs) or override host file permissions.
 - **Prompt-only compliance ceiling.** Prompt-only workflows cannot guarantee 100% closeout adherence on every host, nor automatically sync copied instruction blocks or Git-tracked project skills across Git worktrees — pair with `--sync-block`, global or symlinked installs, topic shards, and optional zero-token Git/Claude/Codex hooks where hard gates matter ([real-session audit](./docs/2026-11-24-real-session-stage5-audit.md)).
 - **Decision authority and restricted sources.** Handovers follow the project's decision authority while retaining prior attribution and unique rationale ([decision evidence](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)); restricted sources support metadata-only withdrawal ([source integration](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)) and file-scoped checks with `--owners` ([selected checks](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)).

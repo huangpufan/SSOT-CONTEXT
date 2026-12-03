@@ -39,6 +39,7 @@ class RecoveryTest(unittest.TestCase):
         self.project = self.root / "project [copy]"
         self.project.mkdir()
         self.base = self.project / ".agents/skills"
+        self.tools = self.base.parent / "ssot-tools"
         self.home = self.root / "home"
         self.home.mkdir()
         self.sources = {}
@@ -47,6 +48,9 @@ class RecoveryTest(unittest.TestCase):
             source.mkdir()
             shutil.copytree(ROOT / "skills", source / "skills", ignore=shutil.ignore_patterns("__pycache__"))
             shutil.copy2(ROOT / "VERSION", source / "VERSION")
+            shutil.copytree(ROOT / "tools", source / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+            with (source / "tools/ssot").open("a") as hub:
+                hub.write(f"\n# generation: {generation}\n")
             for skill in SKILLS:
                 (source / "skills" / skill / "generation.txt").write_text(generation)
             self.sources[generation] = source
@@ -60,6 +64,7 @@ class RecoveryTest(unittest.TestCase):
         (self.base / "unrelated-skill").mkdir()
         (self.base / "unrelated-skill/data").write_text("keep")
         (self.base / "SKILL_STYLE.md").write_text("another owner's shared-root file\n")
+        self.old_tools = digest(self.tools)
         self.old = digest(self.base)
 
     def tearDown(self):
@@ -86,15 +91,15 @@ if tool == 'rm' and mode == 'unlock' and dst.name == '.ssot-skill-lock':
     injected.write_text('unlock'); sys.exit(73)
 if tool == 'rm' and mode == 'rollback-remove' and dst.name == 'ssot-bootstrap':
     injected.write_text('rollback-remove'); sys.exit(73)
-if tool == 'mv' and mode == 'backup' and '.backup' in dst.parts and src.name == target:
+if tool in ('mv', 'python3') and mode == 'backup' and '.backup' in dst.parts and src.name == target:
     injected.write_text('backup'); sys.exit(71)
-if tool == 'mv' and mode in ('backup-term', 'backup-kill') and '.backup' in dst.parts and src.name == target:
+if tool in ('mv', 'python3') and mode in ('backup-term', 'backup-kill') and '.backup' in dst.parts and src.name == target:
     injected.write_text(mode)
     sig = signal.SIGTERM if mode == 'backup-term' else signal.SIGKILL
     os.kill(os.getppid(), sig); time.sleep(0.03); sys.exit(128 + sig)
-if tool == 'mv' and mode == 'rollback' and restore and dst.name == 'ssot-preflight':
+if tool in ('mv', 'python3') and mode == 'rollback' and restore and dst.name == 'ssot-preflight':
     injected.write_text('rollback'); sys.exit(72)
-if tool == 'mv' and promote and mode in ('promotion', 'rollback', 'rollback-remove', 'pause', 'term', 'int', 'kill'):
+if tool in ('mv', 'python3') and promote and mode in ('promotion', 'rollback', 'rollback-remove', 'pause', 'term', 'int', 'kill'):
     injected.write_text('promotion')
     if mode == 'pause':
         release = pathlib.Path(os.environ['RELEASE'])
@@ -106,9 +111,10 @@ if tool == 'mv' and promote and mode in ('promotion', 'rollback', 'rollback-remo
         os.kill(os.getppid(), sig); time.sleep(0.03); sys.exit(128 + sig)
     else:
         sys.exit(71)
-os.execv({real_mv!r} if tool == 'mv' else {real_rm!r}, [tool, *args])
+executable = {{'mv': {real_mv!r}, 'rm': {real_rm!r}, 'python3': {sys.executable!r}}}[tool]
+os.execv(executable, [executable, *args])
 '''
-        for name in ("mv", "rm"):
+        for name in ("mv", "rm", "python3"):
             path = self.fakebin / name
             path.write_text(script)
             path.chmod(0o755)
@@ -136,6 +142,7 @@ os.execv({real_mv!r} if tool == 'mv' else {real_rm!r}, [tool, *args])
         self.assert_new_generation()
 
     def assert_bundle_bytes(self):
+        self.assertEqual((self.tools / "ssot").read_bytes(), (self.sources["new"] / "tools/ssot").read_bytes())
         mask = os.umask(0)
         os.umask(mask)
         for skill in SKILLS:
@@ -171,8 +178,8 @@ os.execv({real_mv!r} if tool == 'mv' else {real_rm!r}, [tool, *args])
         self.assertTrue((stage / ".ssot-transaction").is_file())
         rescue = self.base / ".ssot-skill-recovered"
         rescue.mkdir()
-        for name in (*SKILLS, "SKILL_STYLE.md"):
-            target = self.base / name
+        for name in (*SKILLS, "SKILL_STYLE.md", "ssot-tools"):
+            target = self.tools if name == "ssot-tools" else self.base / name
             backup = stage / ".backup" / name
             if backup.exists() or backup.is_symlink():
                 if target.exists() or target.is_symlink():
@@ -189,6 +196,35 @@ os.execv({real_mv!r} if tool == 'mv' else {real_rm!r}, [tool, *args])
         restored = {name: value for name, value in digest(self.base).items()
                     if name != rescue.name and not name.startswith(rescue.name + "/")}
         self.assertEqual(self.old, restored)
+        self.assertEqual(self.old_tools, digest(self.tools))
+
+    def test_term_during_tools_upgrade_restores_both_generations(self):
+        result = self.run_installer("new", "term", "ssot-tools", action="upgrade")
+        self.assertEqual(result.returncode, 143, result.stderr)
+        self.assertEqual(self.old_tools, digest(self.tools))
+        self.assertEqual(self.old, digest(self.base))
+
+    def test_kill_during_tools_upgrade_retains_complete_recoverable_bundle(self):
+        result = self.run_installer("new", "kill", "ssot-tools", action="upgrade")
+        self.assertEqual(result.returncode, -signal.SIGKILL, result.stderr)
+        stage, = self.base.glob(".ssot-skill-install.*")
+        self.assertEqual(self.old_tools, digest(stage / ".backup/ssot-tools"))
+        retry = self.run_installer("new", action="upgrade")
+        self.assertIn("locked", retry.stderr)
+        self.recover_retained_attempt(stage)
+        self.assertEqual(self.run_installer("new", action="upgrade").returncode, 0)
+        self.assert_new_generation()
+
+    def test_fresh_install_commit_failure_removes_tools_and_skills(self):
+        for skill in SKILLS:
+            shutil.rmtree(self.base / skill)
+        shutil.rmtree(self.tools)
+        before = digest(self.base)
+        result = self.run_installer("new", "commit")
+        self.assertEqual(self.injected.read_text(), "commit")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.tools.exists())
+        self.assertEqual(before, digest(self.base))
 
     def test_first_promotion_failure_restores_every_previous_file(self):
         self.assert_rolled_back("promotion", "ssot-preflight")
@@ -406,6 +442,7 @@ os.execv({real_mv!r} if tool == 'mv' else {real_rm!r}, [tool, *args])
         self.assertEqual(self.injected.read_text(), "commit")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.old, digest(self.base), "commit failure during uninstall must restore every skill")
+        self.assertEqual(self.old_tools, digest(self.tools))
 
 
 if __name__ == "__main__":

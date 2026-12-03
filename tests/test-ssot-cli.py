@@ -42,7 +42,7 @@ class Cli(unittest.TestCase):
                  ('impact', TOOLS / 'ssot-impact.py', ['--symbol', 'absent']),
                  ('drift', TOOLS / 'ssot-drift-scan.py', ['--commands-only']),
                  ('backlinks', TOOLS / 'ssot-backlinks.py', ['--source', 'CONTEXT.md', 'doc.md']),
-                 ('shard', TOOLS / 'ssot-shard.py', ['CONTEXT.md', '--by-kind']),
+                 ('shard', TOOLS / 'ssot-shard.py', ['CONTEXT.md', '--by-owner']),
                  ('survey', TOOLS / 'ssot-survey.py', ['.']),
                  ('audit', TOOLS / 'ssot-session-audit.py', ['--host', 'codex', 'log.jsonl'])]
         for name, backend, args in cases:
@@ -54,6 +54,46 @@ class Cli(unittest.TestCase):
                 self.assertEqual((via.returncode, via.stdout, via.stderr),
                                  (direct.returncode, direct.stdout, direct.stderr))
         self.assertEqual(sorted(p.name for p in self.work.iterdir()), ['CONTEXT.md', 'doc.md', 'log.jsonl'])
+
+    def test_installed_cli_from_consumer(self):
+        env = dict(self.env, SOURCE_DIR=str(ROOT))
+        install = subprocess.run(['bash', ROOT / 'install.sh', '--quickstart', '--agent', 'codex',
+                                  '--scope', 'project', '--lang', 'en'], cwd=self.root,
+                                 env=env, capture_output=True, timeout=20)
+        self.assertEqual(install.returncode, 0, install.stderr)
+        agent = self.root / '.agents'
+        hub = agent / 'ssot-tools/ssot'
+        entry = self.work / 'CONTEXT.md'
+        entry.write_text('---\nssot_format: 5\nlanguage: en\n---\n'
+                         '# Ops\n[Owner](owner.md)\n\n## Invariants\n\nNone.\n')
+        (self.work / 'owner.md').write_text('# Rules\nDispatchToken\n')
+        (self.work / 'log.jsonl').write_text('')
+        self.env['SSOT_SKILLS_DIR'] = str(self.root / 'absent')
+        for args in [('--help',), ('check', entry.name), ('search', 'DispatchToken'),
+                     ('impact', '--path', 'owner.md'), ('drift', '--commands-only', '--entry', entry.name),
+                     ('backlinks', '--source', entry.name, 'owner.md'), ('survey', '.'),
+                     ('shard', entry.name, '--by-owner'), ('audit', '--host', 'codex', 'log.jsonl')]:
+            with self.subTest(args=args):
+                result = self.call(sys.executable, hub, *args, '--json')
+                self.assertEqual(result.returncode, 0, (result.stderr, result.stdout))
+                output = json.loads(result.stdout)
+                if args[0] == 'search':
+                    self.assertEqual(output['results'][0]['path'], 'owner.md')
+        # Installed toolkits must not execute an unrelated neighboring installer.
+        (agent / 'install.sh').write_text('touch UNEXPECTED')
+        for options, stream, hint in [([], 'stderr', ' --sync-all'), (['--json', '--check'], 'stdout', ' --check-all')]:
+            result = self.call(hub, 'sync-blocks', *options)
+            self.assertEqual(result.returncode, 3)
+            message = getattr(result, stream).decode()
+            if '--json' in options:
+                message = json.loads(message)['stderr']
+            self.assertIn('/path/to/install.sh' + hint, message)
+        self.assertFalse((self.work / 'UNEXPECTED').exists())
+        override = self.root / 'other skills'
+        (agent / 'skills').rename(override)
+        self.env['SSOT_SKILLS_DIR'] = str(override)
+        result = self.call(hub, 'check', entry.name)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_catalog_and_help(self):
         names = json.loads(self.hub('--json', '--help').stdout)

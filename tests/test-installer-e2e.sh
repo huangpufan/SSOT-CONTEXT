@@ -460,14 +460,15 @@ cp "$INSTALLER" "$SCENARIO21/install.sh"
 # Clone a snapshot of the working tree, not HEAD: the downloaded installer and
 # its source bundle must describe the same candidate before it is committed.
 cp -R "$PROJECT_ROOT/skills" "$SCENARIO21/source/skills"
+cp -R "$PROJECT_ROOT/tools" "$SCENARIO21/source/tools"
 cp "$PROJECT_ROOT/VERSION" "$SCENARIO21/source/VERSION"
 git -C "$SCENARIO21/source" init -q
 git -C "$SCENARIO21/source" symbolic-ref HEAD refs/heads/main
-git -C "$SCENARIO21/source" add skills VERSION
+git -C "$SCENARIO21/source" add skills tools VERSION
 git -C "$SCENARIO21/source" -c core.hooksPath=/dev/null -c commit.gpgsign=false \
   -c user.name=SSOT-test -c user.email=ssot-test@example.invalid commit -qm 'installer source fixture'
 ln -s "$BASH" "$SCENARIO21/bin/bash"
-for utility in git dirname mkdir mktemp rm tr cp mv ln cat tput head grep awk sed find basename tar curl; do
+for utility in git dirname mkdir mktemp rm tr cp mv ln cat tput head grep awk sed find basename tar curl chmod python3; do
   ln -s "$(command -v "$utility")" "$SCENARIO21/bin/$utility"
 done
 if (cd "$SCENARIO21/project" && env -u SOURCE_DIR PATH="$SCENARIO21/bin" TMPDIR="$SCENARIO21/tmp" \
@@ -1240,7 +1241,7 @@ fi
 SCENARIO34="$WORK_ROOT/scenario34"
 mkdir -p "$SCENARIO34/userhome/.claude" "$SCENARIO34/project" "$SCENARIO34/bin" "$SCENARIO34/fake-appdata" "$SCENARIO34/userhome-agy/.gemini/config"
 ln -s "$BASH" "$SCENARIO34/bin/bash"
-for utility in dirname mkdir mktemp rm tr cp mv ln cat tput head grep awk sed find basename readlink; do
+for utility in dirname mkdir mktemp rm tr cp mv ln cat tput head grep awk sed find basename readlink chmod python3; do
   if command -v "$utility" >/dev/null 2>&1; then
     ln -s "$(command -v "$utility")" "$SCENARIO34/bin/$utility"
   fi
@@ -1856,6 +1857,60 @@ then
 else
   fail "managed marker parity and byte preservation"
 fi
+
+# Exercise both a normal install and the downloaded quickstart with one consumer.
+consumer="$SCENARIO2/project"
+for toolkit in "$CLAUDE_BASE/../ssot-tools" "$SCENARIO21/project/.claude/ssot-tools"; do
+  for file in ssot ssot-{search,backlinks,impact,drift-scan,shard,survey,merge-driver,session-audit}.py \
+              ssot-{precommit,claude-hook,codex-hook,hook-common}.sh; do
+    cmp -s "$PROJECT_ROOT/tools/$file" "$toolkit/$file" || fail "incorrect installed $file in $toolkit"
+  done
+  [[ -x "$toolkit/ssot" ]] || fail "installed CLI must be executable"
+  expected_marker="$(printf 'SSOT-CONTEXT\n%s' "$(cat "$PROJECT_ROOT/VERSION")")"
+  [[ "$(cat "$toolkit/.ssot-tools-owner")" == "$expected_marker" ]] || fail "incorrect toolkit marker"
+  assert_no_file "release helper stays in checkout" "$toolkit/release-notes.py"
+  assert_no_file "local link helper stays in checkout" "$toolkit/link-local.py"
+  if (cd "$consumer" && python3 "$toolkit/ssot" --help && python3 "$toolkit/ssot" check SSOT &&
+       python3 "$toolkit/ssot" search --json SSOT) >"$WORK_ROOT/cli.log" 2>&1; then
+    pass "installed CLI help, check and search run from consumer"
+  else
+    fail "installed CLI failed in consumer"; cat "$WORK_ROOT/cli.log"
+  fi
+done
+
+tools_project="$WORK_ROOT/tools project"
+mkdir "$tools_project"
+toolkit="$tools_project/.agents/ssot-tools"
+tools_install() (
+  cd "$tools_project" || exit 1
+  HOME="$WORK_ROOT/tools-home" SOURCE_DIR="$PROJECT_ROOT" "$BASH" "$INSTALLER" \
+    --agent codex --scope project --lang en --yes "$@"
+)
+tools_install --quickstart --no-tools >/dev/null || fail "skills-only installation failed"
+assert_no_dir "fresh --no-tools skips companion" "$toolkit"
+skills_dir="$tools_project/.agents/skills"
+echo old > "$skills_dir/ssot-doctor/sentinel"
+mkdir "$toolkit"
+echo foreign > "$toolkit/data"
+if tools_install --upgrade >"$WORK_ROOT/refusal" 2>&1; then fail "took over foreign toolkit"; fi
+assert_grep "upgrade identifies ownership conflict" "$WORK_ROOT/refusal" "unowned"
+assert_file "foreign toolkit blocks skill promotion too" "$skills_dir/ssot-doctor/sentinel"
+tools_install --uninstall >/dev/null || fail "foreign toolkit blocked skill removal"
+assert_grep "foreign toolkit survives uninstall" "$toolkit/data" "^foreign$"
+mv "$toolkit" "$tools_project/foreign"
+tools_install --quickstart >"$WORK_ROOT/installed" || fail "toolkit installation failed"
+assert_grep "completion shows runnable CLI" "$WORK_ROOT/installed" "ssot-tools/ssot --help"
+echo stale > "$toolkit/ssot"
+tools_install --upgrade --no-tools >/dev/null || fail "skills-only upgrade failed"
+assert_grep "skills-only upgrade preserves prior tool" "$toolkit/ssot" "^stale$"
+tools_install --upgrade >/dev/null || fail "toolkit upgrade failed"
+cmp -s "$PROJECT_ROOT/tools/ssot" "$toolkit/ssot" || fail "upgrade did not refresh CLI"
+mkdir "$skills_dir/ssot-extra"
+tools_install --uninstall >/dev/null || fail "uninstall with remaining SSOT skill failed"
+assert_file "remaining SSOT skill retains toolkit" "$toolkit/ssot"
+rmdir "$skills_dir/ssot-extra"
+tools_install --uninstall >/dev/null || fail "uninstall of remaining toolkit failed"
+assert_no_dir "owned toolkit removed after last SSOT skill" "$toolkit"
 
 echo "=== RESULT: pass=$PASS fail=$FAIL ==="
 [[ $FAIL -eq 0 ]] && exit 0 || exit 1

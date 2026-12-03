@@ -65,12 +65,14 @@ ARG_UI_LANG=""
 ARG_REF=""
 ARG_ALLOW_MIRROR=0
 ARG_LEGACY_SHIMS=0
+ARG_NO_TOOLS=0
 ARG_BLOCK_FILE=""
 ARG_ENTRY=""
 SOURCE_DIR="${SOURCE_DIR:-}"
 FETCHED_SOURCE_DIR=""
 INSTALL_STAGE=""
 INSTALL_BASE=""
+TOOLS_DIR=""
 BLOCK_SYNC_TMP=""
 BLOCK_PAYLOAD_TMP=""
 BLOCK_OFFLINE_ONLY=0
@@ -1922,6 +1924,7 @@ skill_protocol_version() {
 begin_install_stage() {
   mkdir -p "$1"
   INSTALL_BASE="$(cd "$1" && pwd -P)"
+  TOOLS_DIR="$(dirname "$INSTALL_BASE")/ssot-tools"
   INSTALL_STAGE="$(mktemp -d "$INSTALL_BASE/.ssot-skill-install.XXXXXX")"
   INSTALL_REPLACING=0
   INSTALL_ENTRIES=()
@@ -1959,8 +1962,46 @@ lock_install_stage() {
   done
 }
 
+tools_dir_is_owned() {
+  local dir="$1" marker="$1/.ssot-tools-owner"
+  [[ -d "$dir" && ! -L "$dir" && -f "$marker" && ! -L "$marker" ]] &&
+    [[ "$(head -n 1 "$marker")" == "SSOT-CONTEXT" ]]
+}
+
+stage_tools() {
+  local source="$SOURCE_DIR/tools" dest="$INSTALL_STAGE/ssot-tools" file
+  mkdir "$dest"
+  for file in ssot ssot-{search,backlinks,impact,drift-scan,shard,survey,merge-driver,session-audit}.py; do
+    cp "$source/$file" "$dest/"
+  done
+  for file in ssot-{precommit,claude-hook,codex-hook,hook-common}.sh; do
+    [[ ! -f "$source/$file" ]] || cp "$source/$file" "$dest/"
+  done
+  chmod +x "$dest/ssot"
+  printf 'SSOT-CONTEXT\n%s\n' "$VERSION" > "$dest/.ssot-tools-owner"
+}
+
+install_entry_target() {
+  if [[ "$1" == ssot-tools ]]; then
+    printf '%s\n' "$TOOLS_DIR"
+  else
+    printf '%s/%s\n' "$INSTALL_BASE" "$1"
+  fi
+}
+
+move_install_entry() {
+  if [[ "$1" == ssot-tools ]]; then
+    # A skills root may be a mount point. Never let mv fall back to a
+    # partial recursive copy across devices during promotion or recovery.
+    python3 -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$2" "$3"
+  else
+    mv -- "$2" "$3"
+  fi
+}
+
 replace_install_entry() {
-  local name="$1" target="$INSTALL_BASE/$1"
+  local name="$1" target
+  target="$(install_entry_target "$name")"
   # Record prior presence before the first rename. If a signal arrives between
   # rename and the next shell statement, the backup itself proves what moved.
   if [[ -e "$target" || -L "$target" ]]; then
@@ -1969,10 +2010,10 @@ replace_install_entry() {
   : > "$INSTALL_STAGE/.touched/$name"
   INSTALL_ENTRIES+=("$name")
   if [[ -f "$INSTALL_STAGE/.had-old/$name" ]]; then
-    mv -- "$target" "$INSTALL_STAGE/.backup/$name"
+    move_install_entry "$name" "$target" "$INSTALL_STAGE/.backup/$name"
   fi
   if [[ -e "$INSTALL_STAGE/$name" || -L "$INSTALL_STAGE/$name" ]]; then
-    mv -- "$INSTALL_STAGE/$name" "$target"
+    move_install_entry "$name" "$INSTALL_STAGE/$name" "$target"
   fi
 }
 
@@ -1980,9 +2021,9 @@ rollback_install() {
   local index name target failed=0
   for ((index=${#INSTALL_ENTRIES[@]}-1; index>=0; index--)); do
     name="${INSTALL_ENTRIES[$index]}"
-    target="$INSTALL_BASE/$name"
+    target="$(install_entry_target "$name")"
     if [[ -e "$INSTALL_STAGE/.backup/$name" || -L "$INSTALL_STAGE/.backup/$name" ]]; then
-      if ! { rm -rf -- "$target" && mv -- "$INSTALL_STAGE/.backup/$name" "$target"; }; then
+      if ! { rm -rf -- "$target" && move_install_entry "$name" "$INSTALL_STAGE/.backup/$name" "$target"; }; then
         err "could not restore $name from $INSTALL_STAGE/.backup/$name"
         failed=1
       fi
@@ -2120,6 +2161,12 @@ copy_bundle() {
     cp "$SOURCE_DIR/skills/$companion" "$stage/$companion"
   done
 
+  local install_tools=0
+  if [[ "$ARG_NO_TOOLS" -eq 0 && -f "$SOURCE_DIR/tools/ssot" ]]; then
+    stage_tools
+    install_tools=1
+  fi
+
   # Apply template language selection to ssot-bootstrap staged copy
   local lang_dir
   lang_dir="$(resolve_template_lang_dir "$lang")"
@@ -2142,6 +2189,9 @@ copy_bundle() {
 
   lock_install_stage
   guard_bundle_root_files "$INSTALL_BASE"
+  if [[ "$install_tools" -eq 1 && ( -e "$TOOLS_DIR" || -L "$TOOLS_DIR" ) ]]; then
+    tools_dir_is_owned "$TOOLS_DIR" || die "refusing to replace unowned $TOOLS_DIR (use --no-tools for skills only)"
+  fi
   for skill in "${install_skills[@]}"; do
     if [[ -e "$INSTALL_BASE/$skill" || -L "$INSTALL_BASE/$skill" ]]; then
       if [[ ! -d "$INSTALL_BASE/$skill" ]]; then
@@ -2179,6 +2229,7 @@ copy_bundle() {
     printf 'SSOT-CONTEXT installation transaction\nLocation: %s\nInstaller PID: %s\n' "$INSTALL_BASE" "$$"
     printf 'Old entries are in .backup; .had-old records prior presence; .touched records attempted slots.\n'
     printf 'Preserve this directory if rollback fails or the process is killed.\n'
+    if [[ "$install_tools" -eq 1 ]]; then printf 'ssot-tools target: %s\n' "$TOOLS_DIR"; fi
     printf 'Planned skill slots: %s\n' "${install_skills[*]}"
   } > "$stage/.ssot-transaction"
   INSTALL_REPLACING=1
@@ -2193,9 +2244,12 @@ copy_bundle() {
     replace_install_entry "$path" # no new file: retire it by keeping its backup until commit
   done
 
+  if [[ "$install_tools" -eq 1 ]]; then replace_install_entry ssot-tools; fi
+
   rm -f -- "$stage/.ssot-transaction" # commit only after every replacement succeeds
   INSTALL_REPLACING=0
   finish_install_stage
+  if [[ "$install_tools" -eq 1 ]]; then printf '  CLI: %q --help\n' "$TOOLS_DIR/ssot"; fi
 }
 
 install_to() {
@@ -2225,11 +2279,27 @@ remove_bundle() {
       warn "preserving unowned bundle companion: $INSTALL_BASE/$companion"
     fi
   done
+  if tools_dir_is_owned "$TOOLS_DIR"; then
+    # Unknown SSOT skills may still depend on this shared toolkit.
+    local remaining=0
+    for target in "$INSTALL_BASE"/ssot-*/; do
+      [[ -d "$target" ]] || continue
+      target="${target%/}"
+      for skill in "${BUNDLE_SKILLS[@]}"; do
+        [[ "${target##*/}" != "$skill" ]] || continue 2
+      done
+      remaining=1
+    done
+    if [[ "$remaining" -eq 0 ]]; then to_remove+=(ssot-tools); fi
+  elif [[ -e "$TOOLS_DIR" || -L "$TOOLS_DIR" ]]; then
+    warn "preserving unowned $TOOLS_DIR"
+  fi
   if [[ ${#to_remove[@]} -gt 0 ]]; then
     {
       printf 'SSOT-CONTEXT uninstall transaction\nLocation: %s\nInstaller PID: %s\n' "$INSTALL_BASE" "$$"
       printf 'Old entries are in .backup; .had-old records prior presence; .touched records attempted slots.\n'
       printf 'Preserve this directory if rollback fails or the process is killed.\n'
+      printf 'ssot-tools target: %s\n' "$TOOLS_DIR"
       printf 'Planned removal slots: %s\n' "${to_remove[*]}"
     } > "$INSTALL_STAGE/.ssot-transaction"
     INSTALL_REPLACING=1
@@ -2248,6 +2318,7 @@ remove_bundle() {
 bundle_location_exists() {
   local base="$1" journal
   [[ ! -d "$base/$PRIMARY_SKILL" && ! -L "$base/$PRIMARY_SKILL" && ! -e "$base/.ssot-skill-lock" && ! -L "$base/.ssot-skill-lock" ]] || return 0
+  if [[ -d "$base" ]] && tools_dir_is_owned "$base/../ssot-tools"; then return 0; fi
   # Quote the literal directory prefix: project names may contain glob tokens.
   for journal in "$base"/.ssot-skill-install.*/.ssot-transaction; do
     [[ ! -f "$journal" ]] || return 0
@@ -2365,6 +2436,7 @@ OPTIONS:
                             --ref v2-final keeps the frozen v2 protocol.
   --allow-mirror            Allow fallback to the third-party gh-proxy.com mirror
                             if GitHub is unreachable (disabled by default)
+  --no-tools                Install or upgrade skills only, leaving any existing toolkit in place
   --with-legacy-shims       Also install ssot-audit and ssot-skill compatibility shims
                             (omitted on fresh installs; preserved automatically on upgrade)
   --yes, -y                 Skip confirmation
@@ -2439,6 +2511,8 @@ parse_args() {
         ARG_REF="${1#*=}"; shift ;;
       --allow-mirror)
         ARG_ALLOW_MIRROR=1; shift ;;
+      --no-tools)
+        ARG_NO_TOOLS=1; shift ;;
       --with-legacy-shims)
         ARG_LEGACY_SHIMS=1; shift ;;
       --ui-lang)

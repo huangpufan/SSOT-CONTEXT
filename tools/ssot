@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run SSOT tools from this checkout against the caller's working directory."""
+"""Run SSOT tools from the checkout or installed toolkit against the caller's working directory."""
 import argparse
 import json
 import os
@@ -35,6 +35,16 @@ def sync_blocks(argv, as_json):
         # Keep leading dashes literal for the installer's basename/dirname calls.
         filename = './' + args.file if args.file.startswith('-') else args.file
         cmd.extend([flag + '-block', filename])
+    if (TOOLS / '.ssot-tools-owner').exists() or not Path(cmd[1]).is_file():
+        import shlex
+        flags = ' '.join(shlex.quote(value) for value in cmd[2:])
+        message = (f'From the consumer directory, run bash /path/to/install.sh {flags} '
+                   'using the installer from your SSOT-CONTEXT checkout or download.')
+        if as_json:
+            print(json.dumps(dict(command='sync-blocks', exit_code=3, stdout='', stderr=message)))
+        else:
+            print(message, file=sys.stderr)
+        return 3
     os.environ['SOURCE_DIR'] = str(TOOLS.parent)
     if as_json:
         import subprocess
@@ -68,6 +78,8 @@ def main(argv):
     if command == 'sync-blocks':
         return sync_blocks(args + literal, as_json)
     backend = TOOLS / COMMANDS[command][0]
+    if command == 'check' and not backend.is_file() and os.environ.get('SSOT_SKILLS_DIR'):
+        backend = Path(os.environ['SSOT_SKILLS_DIR']) / 'ssot-doctor/assets/scripts/ssot-check.py'
     if not backend.is_file():
         print(f'ssot: missing backend {backend.name}', file=sys.stderr)
         return 3

@@ -48,7 +48,7 @@ set -o pipefail
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --quickstart --scope project --lang zh
 ```
 
-脚本只负责安装 Skill 并打印指令块，不会修改你的指令文件，也不会创建 `SSOT/`。请按[安装指南第 4 步](./INSTALL.md#4-wire-the-skills-into-the-repos-agent-instructions-file)合并指令块，通用空间的接法也在其中。
+脚本安装 Skill 和配套 CLI 后打印指令块，不会修改你的指令文件，也不会创建 `SSOT/`。请按[安装指南第 4 步](./INSTALL.md#4-wire-the-skills-into-the-repos-agent-instructions-file)合并指令块，通用空间的接法也在其中。
 
 </details>
 
@@ -158,7 +158,7 @@ SSOT-CONTEXT 支持两种模式：
 
 | 工具 | 用途 | 配置 / 用法 |
 |---|---|---|
-| [`tools/ssot`](./tools/ssot) | 统一零 token CLI 入口，路由 `check`、`search`、`impact`、`backlinks`、`drift`、`shard`、`survey`、`audit` 与 `sync-blocks`，支持 `--json`。 | 运行 `python3 tools/ssot --help` |
+| [`tools/ssot`](./tools/ssot) | 统一零 token CLI 入口，路由 `check`、`search`、`impact`、`backlinks`、`drift`、`shard`、`survey`、`audit` 与 `sync-blocks`，支持 `--json`。 | 快速安装会把 `<agent>/ssot-tools/ssot` 放在技能目录旁（常驻上下文 +0 B）。用安装器打印的路径运行 `--help`，或在源码仓运行 `python3 tools/ssot --help`。指令块同步由安装器执行。 |
 | [`tools/ssot-precommit.sh`](./tools/ssot-precommit.sh) | 零 token Git 预提交守卫，对暂存的 context 变更运行 `ssot-check.py`（无关提交毫秒级跳过）。 | [预提交守卫配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-git-pre-commit-guard) |
 | [`tools/ssot-claude-hook.sh`](./tools/ssot-claude-hook.sh) | 零 token Claude Code `Stop` 与 `PreCompact` 钩子，提供回合结束机械检查与压缩前只读提醒。 | [Claude Code 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-claude-code-stop-and-precompact-hook) |
 | [`tools/ssot-codex-hook.sh`](./tools/ssot-codex-hook.sh) | 零 token Codex CLI `Stop`、只读提醒 `PreCompact` 与显式启用的失败封闭 `PreToolUse` 路径隔离钩子（`SSOT_HOOK_RESTRICTED_PATHS`，需宿主钩子信任）。 | [Codex CLI 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-codex-cli-stop-hook) |
@@ -203,10 +203,11 @@ curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/instal
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --sync-all
 ```
 
-更新会保留软链接安装，绝不改写你的 context 文档，也不强制 format 4 仓库转为 format 5。卸载只移除 Skill 包，保留已生成的 `SSOT/` 文档与无关 Skill。参阅[维护指南](./INSTALL.md#update-or-remove-an-existing-installation)了解多 Agent 参数、本地源码仓命令、[中断恢复](./INSTALL.md#failed-or-interrupted-replacement)、[2.x / 3.x 迁移](./INSTALL.md#upgrading-from-2x-or-3x-to-40)与[更名兼容](./INSTALL.md#project-rename-compatibility)（原名 `SSOT-SKILL`）。
+更新会保留软链接安装，绝不改写你的 context 文档，也不强制 format 4 仓库转为 format 5。卸载会移除包内的 Skill，最后一个 SSOT Skill 移除后再清理本安装器拥有的工具目录。已生成的 `SSOT/` 文档与无关 Skill 均保留。参阅[维护指南](./INSTALL.md#update-or-remove-an-existing-installation)了解多 Agent 参数、本地源码仓命令、[中断恢复](./INSTALL.md#failed-or-interrupted-replacement)、[2.x / 3.x 迁移](./INSTALL.md#upgrading-from-2x-or-3x-to-40)与[更名兼容](./INSTALL.md#project-rename-compatibility)（原名 `SSOT-SKILL`）。
 
 ## 诚实边界
 
+- **v5.30–v5.31 实测。** ContextArena 设置了 12 个开源方案与对照组。在 Terra 的七组比较中，SSOT 单用和搭配搜索均通过 105/120 例。外部来源测试集用 SHA-256 封存 9 题，最初 8 题的演化前基线为 0/8。`scale_horizon` 在 150 个文件的仓库中检验跨班次交接。[技术论文](./paper/LIVING-PAPER.md) · [基准结果](./tests/benchmark/README.md)
 - **不后台采集，也不替代宿主权限。** Skill 只在 Agent 加载并看到输入时发挥作用；它无法删除触及不到的副本（Git 历史、备份、服务商日志），也无法绕过宿主的文件访问控制。
 - **纯提示词路径的遵守上限。** 仅靠提示词无法在所有宿主上保证 100% 触发收尾检查，也不会自动同步各 Git worktree 中复制的指令块或入库的技能副本——对硬门禁有要求时，请配合 `--sync-block`、全局或软链接安装、主题分片以及可选的零 token Git / Claude / Codex 钩子（[真实会话审计](./docs/2026-11-24-real-session-stage5-audit.md)）。
 - **决策权与受限来源边界。** 换人接手依项目决策权保留前后归属与唯一旧理由（[决策证据](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)）；受限来源支持仅元数据撤回（[来源集成](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)）以及使用 `--owners` 限定文件范围的机械检查（[受限检查](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)）。

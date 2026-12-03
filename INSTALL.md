@@ -65,7 +65,9 @@ done
 python3 "$ssot_skills_dir/ssot-doctor/assets/scripts/ssot-check.py" --help >/dev/null
 ```
 
-Fresh installations copy only the four lifecycle skills above so new workspaces avoid always-loaded catalog overhead from legacy compatibility shims (`ssot-audit`, `ssot-skill`). Pass `--with-legacy-shims` if older prompts invoke those names; `--upgrade` preserves them automatically when already present. Confirm templates are flattened into the selected language directly under `ssot-bootstrap/assets/templates/` (without `en/` and `zh/` subdirectories) and read `metadata.protocol_version` from the installed `ssot-preflight/SKILL.md`. Do not run an SSOT review or bootstrap as part of installation unless the user asked for it.
+Quickstart prints the installed CLI path. Run it from the directory you want to inspect, for example `python3 .agents/ssot-tools/ssot --help` for a Codex project install. The toolkit lives beside the skills and adds zero bytes to the always-loaded context. Pass `--no-tools` for a skills-only install or upgrade.
+
+Fresh installations copy the four lifecycle skills above so new workspaces avoid always-loaded catalog overhead from legacy compatibility shims (`ssot-audit`, `ssot-skill`). Pass `--with-legacy-shims` if older prompts invoke those names; `--upgrade` preserves them automatically when already present. Confirm templates are flattened into the selected language directly under `ssot-bootstrap/assets/templates/` (without `en/` and `zh/` subdirectories) and read `metadata.protocol_version` from the installed `ssot-preflight/SKILL.md`. Do not run an SSOT review or bootstrap as part of installation unless the user asked for it.
 
 ## 4. Wire the skills into the repo's agent-instructions file
 
@@ -107,7 +109,7 @@ See [local symlink setup with `tools/link-local.py`](docs/2026-11-24-install-mai
 
 ## Update or remove an existing installation
 
-Run `install.sh --upgrade --agent <key> --scope <project|global>` (or `--uninstall ... --yes`), then check and refresh the repository's managed instruction block with `install.sh --check-block <file> [--agent <key> --scope <project|global>]` and `--sync-block <file>`—using a local checkout, a freshly downloaded copy as in step 2, or `curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- <flags>`. Full procedures and transition rules are in [update, removal, and transitions](docs/2026-11-24-install-maintenance.md#update-or-remove-an-existing-installation).
+Run `install.sh --upgrade --agent <key> --scope <project|global>` (or `--uninstall ... --yes`), then check and refresh the repository's managed instruction block with `install.sh --check-block <file> [--agent <key> --scope <project|global>]` and `--sync-block <file>`—using a local checkout, a freshly downloaded copy as in step 2, or `curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- <flags>`. Upgrade replaces the marked toolkit together with the skills. Uninstall removes it after the last SSOT skill directory is gone. An unowned toolkit blocks replacement and survives removal. Full procedures and transition rules are in [update, removal, and transitions](docs/2026-11-24-install-maintenance.md#update-or-remove-an-existing-installation).
 
 ## Failed or interrupted replacement
 

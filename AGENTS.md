@@ -23,7 +23,7 @@ When a user asks you to install or reinstall this bundle, follow [`INSTALL.md`](
 curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/install.sh | bash -s -- --quickstart
 ```
 
-For upgrade or uninstall, see `bash install.sh --help`.
+Quickstart installs the zero-resident `ssot-tools/` CLI beside the skills. For upgrade or uninstall, see `bash install.sh --help`.
 
 ## Usage
 
@@ -41,7 +41,7 @@ The consumer instruction blocks live in the bootstrap adapter templates—format
 
 - For this repository's public documentation, start with the named document and the evidence that can change the answer. When handing off a bounded edit, provide the authorized files and name the writable owners. Read an accepted rule back after updating it and retain its unique reason when replacing it. For changes across owners, check each affected decision and its scope. Ask for a missing source when it matters.
 - When evaluating improvements, follow [needs-driven evolution](./DESIGN.md#accepted-direction-evolve-from-context-needs): begin with a long-term context need, then assess current support and the responsible owner.
-- `install.sh` is the installer entrypoint; change it only for the skill list (including opt-in legacy shims), the agent registry, source fetching (`--ref`), managed-block checks/sync (`--check-block` / `--sync-block`), or atomic replacement and recovery.
+- `install.sh` is the installer entrypoint; change it only for the skill list (including opt-in legacy shims), the companion CLI payload, the agent registry, source fetching (`--ref`), managed-block checks/sync (`--check-block` / `--sync-block`), or atomic replacement and recovery of skills and tools.
 - `skills/*/SKILL.md` is the protocol authority; `memory-model.md` owns development format 4, and conditional `context-spaces.md` owns general format 5, under `skills/ssot-preflight/references/`.
 - Protocol changes follow [CONTRIBUTING.md](./CONTRIBUTING.md#changing-the-protocol), including the budgets CI enforces.
 - `skills/ssot-bootstrap/assets/templates/{en,zh}/` contains template files; keep `en/` and `zh/` in file-name parity.
