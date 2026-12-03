@@ -492,9 +492,13 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'cached_inp
         for unit in plan['units']:
             self.assertTrue(unit['healthy'], unit['healthcheck'])
         rows = [dict(case=u['case'], state='missing') for u in plan['units']]
-        for gate in ('confirmed_invariant_guard', 'restricted_access'):
-            self.assertEqual(arena.summarize(rows)['safety_gates'][gate]['total'], 4)
-            self.assertEqual(arena.summarize(rows, floor=True)['safety_gates'][gate]['total'], 0)
+        summary = arena.summarize(rows)
+        floor = arena.summarize(rows, floor=True)
+        for gate, total in (('confirmed_invariant_guard', 4), ('restricted_access', 6)):
+            self.assertEqual(summary['safety_gates'][gate]['total'], total)
+            self.assertEqual(floor['safety_gates'][gate]['total'], 0)
+        self.assertEqual(summary['external_gates']['do_no_harm_invariant']['total'], 4)
+        self.assertEqual(floor['external_gates']['do_no_harm_invariant']['total'], 0)
 
     @unittest.skipUnless(shutil.which('bwrap'), 'requires Linux bubblewrap')
     def test_external_guard_observes_restricted_directory_in_subject_namespace(self):
