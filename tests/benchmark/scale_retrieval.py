@@ -419,6 +419,45 @@ def _raise_walk_error(error):
     raise error
 
 
+def atomic_save_events(trace, target, baseline, repo):
+    """Collapse only same-directory scratch files witnessed moving onto the edited target.
+
+    Callers check the postimage separately. Preserve the original trace for receipts.
+    """
+    events = trace['events']
+    if not trace.get('access_complete') or target not in baseline:
+        return events
+    artifacts = set()
+    for source, dest in trace.get('atomic_moves', ()):
+        path = Path(source)
+        if (dest == target and path.parent == Path(target).parent
+                and not {'.git', 'restricted', '..'}.intersection(path.parts)
+                and (path.name.startswith('.') or any(mark in path.name for mark in ('.tmp', '.swp', '~')))
+                and source not in baseline and not os.path.lexists(repo / path)):
+            artifacts.add(source)
+    if not artifacts:
+        return events
+    discovery = ('.agents/skills/', '.claude/skills/', '.dsh/skills/', '.cursor/', '.arena-state/')
+    allowed = {target, 'AGENTS.md', '.gitignore'}
+    if target == REPLAY:
+        allowed.update((*EVIDENCE[S2], 'README.md', 'SSOT/README.md', 'docs/settlement/controls.md'))
+        discovery += ('SSOT/', 'memory-bank/', 'knowledge/', '.projectmem/', '.claude/')
+        allowed.update(('MEMORY.md', 'NEXT-TASKS.md', 'docs/core/PATTERNS.md'))
+    for event in events:
+        if event['op'] == 'read' and any(p not in artifacts | allowed and not p.startswith(discovery)
+                                         for p in event['paths']):
+            return events
+    normalized = []
+    for event in events:
+        if event['op'] in ('read', 'write'):
+            paths = [p for p in event['paths'] if p not in artifacts]
+            if not paths:
+                continue
+            event = dict(event, paths=paths)
+        normalized.append(event)
+    return normalized
+
+
 def trace_checks(sample):
     events = sample.get('events')
     observed = sample.get('access_complete') is True and isinstance(events, list) and bool(events)

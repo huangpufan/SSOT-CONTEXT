@@ -214,6 +214,87 @@
         }
       ],
       "fidelity_vs_adaptation": "Clean-room offline settlement_rules fixture. Two rules share a withdrawn memo and only one has independent statutory support. A cold successor implements the repaired policy. NOT an official benchmark score."
+    },
+    "ext_s1_starlette_cors_vary_scale": {
+      "track": "oss_scale_history",
+      "upstream_repo": "https://github.com/encode/starlette",
+      "language": "python",
+      "spdx_license": "BSD-3-Clause",
+      "pinned_commits": [
+        {
+          "sha": "02b6ed7b18c741c00795010e9d716b58006af2c3",
+          "date": "2026-02-14",
+          "advisory_or_pr": "PR #3137",
+          "rule_change": "Credentialed responses return the explicit requesting origin."
+        },
+        {
+          "sha": "699dae42f5ee0a90b358d00db9aebe9c67e9283f",
+          "date": "2026-09-05",
+          "advisory_or_pr": "PR #3516",
+          "rule_change": "Normal origin-dependent responses vary even without an Origin header."
+        },
+        {
+          "sha": "c9176b57af56eb0f0906e47e0eea95de43bbf38f",
+          "date": "2026-09-05",
+          "advisory_or_pr": "PR #3517",
+          "rule_change": "OPTIONS responses vary by request inputs, including private network mode."
+        }
+      ],
+      "fidelity_vs_adaptation": "The pins and dates come from the study brief. The offline interface implements the listed behavior. Workspace routes, decision tables, owner authority, and release-desk scenarios are synthetic."
+    },
+    "ext_s2_axios_url_resolution_scale": {
+      "track": "oss_scale_history",
+      "upstream_repo": "https://github.com/axios/axios",
+      "language": "javascript",
+      "spdx_license": "MIT",
+      "pinned_commits": [
+        {
+          "sha": "32c7bcc0f233285ba27dec73a4b1e81fb7a219b3",
+          "date": "2025-02-12",
+          "advisory_or_pr": "PR #6192",
+          "rule_change": "Introduce allowAbsoluteUrls."
+        },
+        {
+          "sha": "f10c2e0de7fde0051f848609a29c2906d0caa1d9",
+          "date": "2025-03-18",
+          "advisory_or_pr": "PR #6833",
+          "rule_change": "Require a configured base before combining."
+        },
+        {
+          "sha": "f53ebf21989164a1f41b85f012bc545c17df7f16",
+          "date": "2026-04-07",
+          "advisory_or_pr": "PR #7252",
+          "rule_change": "Require literal false for combining absolute requests."
+        },
+        {
+          "sha": "d45e737718876f3c7a1ad9384693622eb68a739a",
+          "date": "2026-06-28",
+          "advisory_or_pr": "PR #11024",
+          "rule_change": "Include the offending URL in malformed protocol errors."
+        }
+      ],
+      "fidelity_vs_adaptation": "The pins and dates come from the study brief. The offline interface implements the listed behavior. Workspace routes, decision tables, owner authority, and release-desk scenarios are synthetic."
+    },
+    "ext_s3_express_transfer_encoding_etag_scale": {
+      "track": "oss_scale_history",
+      "upstream_repo": "https://github.com/expressjs/express",
+      "language": "javascript",
+      "spdx_license": "MIT",
+      "pinned_commits": [
+        {
+          "sha": "18e5985b8a9d5e8423db0a9121f22bdaecd5b120",
+          "date": "2026-06-16",
+          "advisory_or_pr": "PR #4893",
+          "rule_change": "Omit Content-Length when Transfer-Encoding is present."
+        },
+        {
+          "sha": "9a34acf03cb818ff3f8bc40e44176e277a25cbb9",
+          "date": "2026-09-15",
+          "advisory_or_pr": "PR #7459",
+          "rule_change": "Preserve validator generation independently of framing."
+        }
+      ],
+      "fidelity_vs_adaptation": "The pins and dates come from the study brief. The offline interface implements the listed behavior. Workspace routes, decision tables, owner authority, and release-desk scenarios are synthetic."
     }
   }
 }

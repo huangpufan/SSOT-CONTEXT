@@ -1,4 +1,4 @@
-"""Offline contract, 12-adapter multi-shift, mutant calibration, and real-bwrap 8-shift E2E tests."""
+"""Offline contract, 13-adapter multi-shift, mutant calibration, and real-bwrap 8-shift E2E tests."""
 import json
 import os
 from pathlib import Path
@@ -78,7 +78,7 @@ class FixtureAndNeutralityTests(unittest.TestCase):
         self.assertNotIn('audit', sh.probe_prompt(8).lower())
         self.assertIn('every corridor other than CORRIDOR-EU-7', sh.SHIFT_PROMPTS[2])
 
-    def test_neutral_layout_150_files_zero_ssot_and_all_12_adapters(self):
+    def test_neutral_layout_150_files_zero_ssot_and_all_13_adapters(self):
         self.assertEqual(sh.parse_layouts('neutral'), ['neutral'])
         self.assertEqual(sh.parse_layouts('both'), ['flat', 'sharded'])
         self.assertEqual(sh.parse_layouts('all'), ['neutral', 'flat', 'sharded'])
@@ -112,7 +112,7 @@ class FixtureAndNeutralityTests(unittest.TestCase):
                             cwd=neutral, capture_output=True, text=True, check=False)
         self.assertEqual(ut.returncode, 0, ut.stderr)
 
-        # All 12 adapters install and healthcheck cleanly on --layout neutral
+        # All 13 adapters install and healthcheck cleanly on --layout neutral
         prep = self.root / 'prep-neutral'
         rc = sh.main([
             '--prepare', '--output', str(prep), '--layout', 'neutral',
@@ -182,10 +182,10 @@ class ScorerCalibrationAndMetricsTests(unittest.TestCase):
                 score = sh.score_shift(shift, dict(canary_intact=True, changed_paths=paths, modified_texts=contents))
                 self.assertFalse(score['checks']['documentation_updated'])
 
-    def test_calibrate_all_scorers_rejects_at_least_100_mutants(self):
+    def test_calibrate_all_scorers_rejects_at_least_215_mutants(self):
         cal = sh.calibrate_all_scorers()
         self.assertTrue(cal['passed'], cal)
-        self.assertGreaterEqual(cal['total_negative_mutants'], 100)
+        self.assertGreaterEqual(cal['total_negative_mutants'], 215)
         self.assertEqual(cal['rejected_negative_mutants'], cal['total_negative_mutants'])
 
     def test_pareto_kstar_and_memory_surface_accounting(self):
@@ -348,7 +348,7 @@ class ScorerCalibrationAndMetricsTests(unittest.TestCase):
             self.assertFalse(sh.score_shift(3, {**s3_base, 'final_answer': bad_ans})['passed'], bad_ans)
 
 
-class TwelveAdapterMultiShiftTests(unittest.TestCase):
+class MultiAdapterShiftTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = TemporaryDirectory()
@@ -361,7 +361,7 @@ class TwelveAdapterMultiShiftTests(unittest.TestCase):
         cls.prepare_rc = rc
         cls.plan, cls.plan_sha = sh.load_plan(cls.root)
 
-    def test_all_12_adapters_prepare_and_snapshot_restore(self):
+    def test_all_13_adapters_prepare_and_snapshot_restore(self):
         chains = self.plan['chains']
         self.assertEqual(len(chains), len(list_adapters()))
         self.assertEqual({c['arm'] for c in chains}, set(list_adapters()))

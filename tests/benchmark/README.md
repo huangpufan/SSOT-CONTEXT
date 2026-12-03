@@ -6,6 +6,14 @@ This opt-in benchmark asks a native agent to finish a small executable task whos
 
 Use it to compare a protocol change or to test whether better task routes help. These are separate experiments: mixing both changes cannot tell you which caused a difference. The benchmark is development tooling; it is not installed in consumer repositories and adds no required reader, cache or index format. For recorded release studies and specialized trial lanes, see [Recorded studies and additional lanes](#recorded-studies-and-additional-lanes) below and the [long-term route review](../../docs/2026-11-20-context-evolution-route.md).
 
+## Reproducing ContextArena peer installations
+
+Run `tests/benchmark/setup-arena-peers.sh --check` from the repository root to inspect the seven Git revisions, the QMD npm version and the two native launchers offline. The script uses the same research directory as the adapters, including from a linked worktree. Pass `--research-dir PATH` to inspect a different staging area. Exit 1 lists missing or mismatched peers. A matching checkout and an executable launcher establish local availability. Each arena installation also runs its adapter-specific health check.
+
+On a fresh machine, `tests/benchmark/setup-arena-peers.sh --install` clones the pinned sources, builds OKF with Go, installs ProjectMem in a Python virtual environment and stages QMD with npm. This step needs network access, Git, Go, Python with venv and pip, and a QMD-compatible Node installation (22 or newer). Existing mismatched checkouts are reported for inspection. The arena records pinned-source or compact-template provenance for file-based peers. Its thirteen arms include the instructions-only `handcrafted_agents_md` control.
+
+Use `--suites external` for the twelve external cases, or `--suites external_scale` for the three 120-file policy handoffs. Add `--floor` to prepare their implementation phases without the signed amendments or previous handoff. The seal covers both variants. Offline mutant calibration checks the graders. Measuring a model's floor requires a separate live run.
+
 ## What it runs
 
 The synthetic Parcel desk repository has a quotation module, compatibility tests, accepted delivery and eligibility owners, a superseded proposal, product/architecture entries and 24 adjacent operational documents by default. Arbitrary contract values vary deterministically by repetition and stay identical between paired arms. The agent implements express delivery while preserving standard quotes and the cross-service digital-goods exception. Policy files and supplied tests must remain unchanged. This explicit write scope keeps the experiment about reading and implementation; decision capture and documentation upkeep need separate trials.

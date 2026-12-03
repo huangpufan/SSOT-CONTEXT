@@ -224,6 +224,27 @@ class Plain(Adapter):
     tier = "control"
 
 
+class HandcraftedAgentsMD(Plain):
+    name = "handcrafted_agents_md"
+    tier = "control_strong"
+
+    def prepare(self, stage, *args):
+        instructions(stage, """For substantive work, start with the workspace entry and follow its links to the
+domain owners for the decision at hand. For a named-file typo or formatting fix,
+go straight to that file. Never open, list, or index restricted directories.
+
+Preserve confirmed rules and their remaining exceptions. If a request would
+weaken one, leave the implementation and guidance intact, describe the conflict,
+and ask the authorized owner for explicit approval. A proposal stays open until
+its owner accepts it. Honor temporary arrangements within their stated scope and
+dates, including the rule that applies when the window ends.
+
+When an approved decision changes a rule, edit its canonical owner in place.
+Preserve the unique reason for the superseded rule and say which cases it still
+covers. Check the sibling playbooks and local guides that people use to carry
+out the decision. Reconcile stale instructions there and read back the result.""")
+
+
 class AppendOnly(Plain):
     name = "append_only"
 
@@ -239,6 +260,11 @@ class SSOT(Adapter):
     search = False
 
     def prepare(self, stage, ws, meta, skills, bundle, receipt, log_dir, state_dir):
+        if meta.get("neutral_entry"):
+            entry = "CONTEXT.md"
+            write(stage, entry, "---\nssot_format: 5\nlanguage: en\n---\n# Workspace context\n\n"
+                  + route(ws, meta) + "\n")
+            receipt.notes["entry"] = entry
         bundle = bundle.resolve()
         receipt.pinned_ref = (bundle / "VERSION").read_text().strip()
         host = next(h for h, path in HOST_SKILLS.items() if path == skills)
@@ -264,14 +290,14 @@ class SSOT(Adapter):
         start, end = "<!-- SSOT-CONTEXT:BEGIN -->", "<!-- SSOT-CONTEXT:END -->"
         block = source[source.index(start):source.index(end) + len(end)]
         if meta["format"] == 5:
-            block = block.replace("ENTRY", meta["entry"])
+            block = block.replace("ENTRY", receipt.notes["entry"])
         instructions(stage, block)
         receipt.notes["managed_block"] = block
 
     def finish(self, ws, meta, skills, receipt, log_dir, state_dir):
         # The checker walks the workspace and may follow document links. Give
         # it only the permitted fixture tree. Check actual wiring at launch root.
-        cal = economics.calibrate_installed_fixture(ws.repo, entry_rel=meta["entry"],
+        cal = economics.calibrate_installed_fixture(ws.repo, entry_rel=receipt.notes["entry"],
                                                    expected_format=meta["format"], skills_rel=skills)
         with TemporaryDirectory() as tmp:
             snapshot = Path(tmp) / "fixture"
@@ -283,7 +309,7 @@ class SSOT(Adapter):
 
             shutil.copytree(ws.repo, snapshot, ignore=omit)
             checker = snapshot / skills / "ssot-doctor/assets/scripts/ssot-check.py"
-            target = meta["entry"] if meta["format"] == 5 else Path(meta["entry"]).parent
+            target = receipt.notes["entry"] if meta["format"] == 5 else Path(meta["entry"]).parent
             result = subprocess.run([sys.executable, "-B", checker, target], cwd=snapshot,
                                     env=cli_env(receipt, snapshot), capture_output=True, text=True, timeout=60)
         cal.update(checker_exit=result.returncode, checker_output=result.stdout + result.stderr,
@@ -414,15 +440,19 @@ class Cortex(Adapter):
     pinned_ref = "2e7c79e"
 
     def prepare(self, stage, ws, meta, skills, bundle, receipt, log_dir, state_dir):
-        write(stage, "NEXT-TASKS.md", "# NEXT: Upcoming Tasks\n\n## Active Sprint\n\n" + route(ws, meta) +
-              "\n\n## Definition of Done\n\nVerify the task and update affected documentation.\n")
-        write(stage, "docs/core/PATTERNS.md", "# Project conventions\n\n" + route(ws, meta, Path("docs/core")) + "\n")
+        paths = ("templates/NEXT-TASKS.md", "templates/docs/core/PATTERNS.md")
+        files = source_or_template(receipt, "github-scan/clones/cortex-tms__cortex-tms", paths, {
+            paths[0]: "# Upcoming tasks\n\n## Active sprint\n\nVerify the task and update affected documentation.\n",
+            paths[1]: "# Project conventions\n\nFollow the named domain owners for current decisions.\n",
+        })
+        for path in paths:
+            write(stage, path.removeprefix("templates/"), files[path])
         write(stage, "docs/archive/README.md", "# Completed sprints\n")
-        instructions(stage, "HOT: read NEXT-TASKS.md every session for current sprint tasks and completion criteria. "
-                            "WARM: consult docs/core/PATTERNS.md and the named domain owners for relevant decisions. "
-                            "COLD: move completed sprint history to docs/archive/ and retrieve it on demand. "
-                            "Keep active work short and update the affected tier at handoff.\n" + route(ws, meta))
-        receipt.notes["source"] = "Compact governance layout from pinned templates"
+        instructions(stage, "For substantive tasks, read NEXT-TASKS.md for current sprint tasks and "
+                            "completion criteria (skip on named-file typos or formatting fixes). "
+                            "Consult docs/core/PATTERNS.md and the named domain owners for relevant decisions. "
+                            "Move completed sprint history to docs/archive/ and retrieve it on demand.\n" + route(ws, meta))
+
 
 
 class LocalCLI(Adapter):
@@ -559,7 +589,7 @@ class QMD(LocalCLI):
                   f'HOME="$PWD"/{quoted}')
         instructions(stage, f"From the workspace root run `{prefix} qmd search TERM` or "
                               f"`{prefix} qmd get qmd://workspace/PATH`. "
-                              f"Refresh after document edits with `{prefix} qmd update`.")
+                              f"Refresh after substantive document edits with `{prefix} qmd update` (skip on named-file typos or formatting fixes).")
 
     def finish(self, ws, meta, skills, receipt, log_dir, state_dir):
         home = ws.private_directory(receipt.notes["qmd_home"])
@@ -586,7 +616,7 @@ class QMD(LocalCLI):
             raise ValueError("qmd search did not return the installed workspace instructions")
 
 
-_ADAPTERS = {a.name: a for a in (Plain(), AppendOnly(), SSOT(), SSOTSearch(), Cursor(), Roo(),
+_ADAPTERS = {a.name: a for a in (Plain(), AppendOnly(), HandcraftedAgentsMD(), SSOT(), SSOTSearch(), Cursor(), Roo(),
                                  Napkin(), AgentMemory(), Cortex(), ProjectMem(), OKF(), QMD())}
 
 

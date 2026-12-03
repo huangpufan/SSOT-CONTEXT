@@ -51,7 +51,7 @@ class CompetitorTests(unittest.TestCase):
 
     def test_registry(self):
         names = set(list_adapters())
-        self.assertEqual(names, set("plain append_only ssot ssot_plus_search cursor_memory_bank "
+        self.assertEqual(names, set("plain append_only handcrafted_agents_md ssot ssot_plus_search cursor_memory_bank "
                                     "roo_memory_bank napkin agent_memory_repo cortex_tms projectmem okf qmd".split()))
         for name in names:
             self.assertIsInstance(get_adapter(name), BaseAdapter)
@@ -59,6 +59,19 @@ class CompetitorTests(unittest.TestCase):
         self.assertIs(get_adapter("ssot_search"), get_adapter("ssot_plus_search"))
         with self.assertRaises(KeyError):
             get_adapter("unregistered")
+
+    def test_handcrafted_control_installs_only_instructions(self):
+        repo = self.root / "workspace"
+        repo.mkdir()
+        (repo / "README.md").write_text("# Release desk")
+        rec = get_adapter("handcrafted_agents_md").install_and_wire(
+            repo, dict(entry="README.md"), "dsh", self.root / "log")
+        self.assertEqual(rec.tier, "control_strong")
+        self.assertEqual(rec.notes["files"], ["AGENTS.md"])
+        self.assertEqual(rec.skill_catalog_bytes, 0)
+        self.assertFalse(rec.extra_ro_binds)
+        self.assertTrue(1000 <= rec.instruction_bytes <= 1350)
+        self.assertNotIn("ssot", (repo / "AGENTS.md").read_text().lower())
 
     def test_all_installs_and_meters(self):
         for name in list_adapters():
@@ -158,6 +171,7 @@ class CompetitorTests(unittest.TestCase):
         for name, source, target in [
             ("cursor_memory_bank", "github-scan/clones/vanzan01__cursor-memory-bank/" + A.CURSOR_RULE, A.CURSOR_RULE),
             ("roo_memory_bank", "github-scan/clones/GreatScottyMac__roo-code-memory-bank/config/.roorules-code", None),
+            ("cortex_tms", "github-scan/clones/cortex-tms__cortex-tms/templates/NEXT-TASKS.md", "NEXT-TASKS.md"),
             ("napkin", "github-scan/clones/blader__napkin/SKILL.md", ".agents/skills/napkin/SKILL.md"),
             ("agent_memory_repo", "competitor-sources/agentmemoryrepo/SPEC.md", ".agents/skills/agent-memory-repo/SPEC.md"),
         ]:

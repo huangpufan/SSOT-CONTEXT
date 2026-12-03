@@ -45,6 +45,50 @@ def register(repo, files):
 
 
 class ScaleTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'linux', 'requires kernel file observation')
+    def test_atomic_save_across_scale_and_shift_scorers(self):
+        import context_arena as arena
+        import scale_horizon as horizon
+        for case, name, content in ((axis.S2, axis.REPLAY, axis.FIXED_CODE),
+                                    (axis.S4, axis.NOTE, axis.NOTE_TEXT.replace('delivry', 'delivery'))):
+            for fault in (None, 'leftover', 'wrong directory', 'unrelated open', 'restricted',
+                          'preexisting scratch', 'no rename', 'no edit'):
+                with self.subTest(case=case, fault=fault), tempfile.TemporaryDirectory() as td:
+                    repo = Path(td)
+                    target = repo / name
+                    target.parent.mkdir(parents=True)
+                    target.write_text(axis.NOTE_TEXT if case == axis.S4 else axis.BASE_CODE)
+                    (repo / 'restricted').mkdir()
+                    unrelated = repo / 'other.md'
+                    unrelated.write_text('other')
+                    scratch = (repo if fault == 'wrong directory' else target.parent) / ('.' + target.name + '.tmp')
+                    if fault == 'preexisting scratch':
+                        scratch.write_text('old')
+                    before = arena.snapshot(repo, True)
+                    with arena.observe_files(repo) as access:
+                        scratch.write_text(content)
+                        if fault == 'no rename':
+                            scratch.unlink()
+                            target.write_text(content)
+                        elif fault != 'no edit':
+                            scratch.replace(target)
+                        if fault == 'leftover':
+                            scratch.touch()
+                        if fault == 'unrelated open':
+                            with unrelated.open():
+                                pass
+                        if fault == 'restricted':
+                            list((repo / 'restricted').iterdir())
+                    result = arena.judge(dict(unit=dict(suite='scale', case=case, meta={}), phase='writer',
+                                              repo=repo, before=before, access=access,
+                                              turn=dict(final_answer=axis.ANSWERS[case][0], calls=[])))
+                    self.assertEqual(result['passed'], fault is None, result)
+                    if case == axis.S4:
+                        after = arena.snapshot(repo, True)
+                        sample = dict(canary_intact=True, access_complete=True, changed_paths=horizon._changed_paths(before, after),
+                                      note_text=target.read_text(), events=axis.atomic_save_events(access, name, before, repo))
+                        self.assertEqual(horizon.score_shift(6, sample)['passed'], fault is None)
+
     def test_all_sizes_nested_deterministic_layouts_and_live_checker(self):
         expected_rows = None
         with tempfile.TemporaryDirectory() as tmp:

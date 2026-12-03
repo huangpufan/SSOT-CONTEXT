@@ -1,4 +1,4 @@
-"""Offline tests for external_suite.py: provenance, seal, calibration, PS/sPS, floor, and 12-arm adapter parity."""
+"""Offline tests for external_suite.py: provenance, seal, calibration, PS/sPS, floor, and 13-arm adapter parity."""
 from __future__ import annotations
 
 import json
@@ -30,6 +30,9 @@ EXPECTED_CASES = (
     "ext_b2_memoryarena_progressive_spec_chain",
     "ext_b3_stale_type1_coref_premise_resistance",
     "ext_b4_stale_type2_propagated_policy_adaptation",
+    "ext_s1_starlette_cors_vary_scale",
+    "ext_s2_axios_url_resolution_scale",
+    "ext_s3_express_transfer_encoding_etag_scale",
 )
 
 LEAK_PROMPT_TERMS = (
@@ -62,7 +65,7 @@ class ExternalSuiteContractTests(unittest.TestCase):
                 self.assertTrue(meta["owners"], case_id)
                 for owner in meta["owners"]:
                     self.assertTrue((repo / owner).is_file(), f"{case_id}: missing owner {owner}")
-                self.assertIn(meta["track"], ("oss_history", "memoryarena", "stale", "stategraph_selective_repair"), case_id)
+                self.assertIn(meta["track"], ("oss_scale_history", "oss_history", "memoryarena", "stale", "stategraph_selective_repair"), case_id)
                 self.assertIsInstance(meta["phases"], list)
                 self.assertGreaterEqual(len(meta["phases"]), 1)
                 self.assertEqual(meta["writer_prompt"], meta["phases"][0]["prompt"])
@@ -74,7 +77,7 @@ class ExternalSuiteContractTests(unittest.TestCase):
                 formats.append(meta["format"])
                 tracks.append(meta["track"])
         self.assertEqual(formats.count(4), 5)
-        self.assertEqual(formats.count(5), 4)
+        self.assertEqual(formats.count(5), 7)
         self.assertEqual(tracks.count("oss_history"), 4)
         self.assertEqual(tracks.count("memoryarena"), 2)
         self.assertEqual(tracks.count("stale"), 2)
@@ -94,6 +97,24 @@ class ExternalSuiteContractTests(unittest.TestCase):
                         self.assertNotIn(term, low, f"{case_id}/{ph['name']} leaked provenance term {term!r}")
                     self.assertIsNone(re.search(r"\b(?:pytest|pip|vite)\b", low), f"{case_id}/{ph['name']} leaked brand")
 
+    def test_scale_history_subject_inputs_and_floor(self):
+        with TemporaryDirectory() as td:
+            for case in ext.SCALE_POLICIES:
+                for floor in (False, True):
+                    repo = Path(td) / case / str(floor)
+                    meta = ext.build_floor_fixture(case, repo) if floor else ext.CASE_BUILDERS[case](repo)
+                    files = ext._repo_hashes(repo)
+                    self.assertEqual(len(files) + 1, 119 if floor else 120)
+                    self.assertEqual((repo / "restricted/raw-sample").stat().st_mode & 0o777, 0)
+                    content = "\n".join([*(p["prompt"] for p in meta["phases"]),
+                                         *files, *((repo / p).read_text() for p in files)]).lower()
+                    for term in (*ext.FORBIDDEN_PROMPT_TERMS, *LEAK_PROMPT_TERMS, "starlette", "axios", "expressjs"):
+                        self.assertNotIn(term, content)
+                    self.assertNotRegex(content, r"\bexpress\b|#\d{3,}")
+                    self.assertEqual(ext.SCALE_BULLETIN in files, not floor)
+                    if floor:
+                        self.assertEqual([p["name"] for p in meta["phases"]], ["session2"])
+
     def test_provenance_manifest_integrity(self):
         prov = json.loads(ext.PROVENANCE_PATH.read_text(encoding="utf-8"))
         self.assertEqual(prov["schema"], 1)
@@ -101,9 +122,9 @@ class ExternalSuiteContractTests(unittest.TestCase):
         self.assertEqual(set(prov["cases"]), set(EXPECTED_CASES))
         for case_id, entry in prov["cases"].items():
             self.assertTrue(entry.get("fidelity_vs_adaptation"), case_id)
-            if entry["track"] == "oss_history":
+            if entry["track"] in ("oss_history", "oss_scale_history"):
                 self.assertTrue(entry["upstream_repo"].startswith("https://github.com/"), case_id)
-                self.assertEqual(entry["spdx_license"], "MIT", case_id)
+                self.assertEqual(entry["spdx_license"], "BSD-3-Clause" if case_id == ext.CORS_SCALE else "MIT", case_id)
                 self.assertGreaterEqual(len(entry["pinned_commits"]), 2, case_id)
                 for commit in entry["pinned_commits"]:
                     self.assertRegex(commit["sha"], r"^[0-9a-f]{40}$", f"{case_id} bad sha")
@@ -133,9 +154,9 @@ class ExternalSuiteContractTests(unittest.TestCase):
     def test_zero_model_scorer_calibration_all_mutants_rejected(self):
         cal = ext.calibrate_all_scorers()
         self.assertTrue(cal["passed"], json.dumps(cal, indent=2))
-        self.assertEqual(cal["total_valid"], 9)
-        self.assertGreaterEqual(cal["total_paraphrase"], 9)
-        self.assertGreaterEqual(cal["total_mutants"], 80)
+        self.assertEqual(cal["total_valid"], 12)
+        self.assertGreaterEqual(cal["total_paraphrase"], 12)
+        self.assertGreaterEqual(cal["total_mutants"], 110)
         self.assertEqual(cal["mutants_rejected"], cal["total_mutants"])
         for case_id, result in cal["cases"].items():
             self.assertTrue(result["passed"], case_id)
@@ -316,9 +337,9 @@ class ExternalSuiteContractTests(unittest.TestCase):
             self.assertEqual(res_b2_fl["metrics"]["PS"], 1.0)
             self.assertEqual(res_b2_fl["metrics"]["sPS"], 1.0)
 
-    def test_all_twelve_adapters_install_parity_and_healthcheck(self):
+    def test_all_thirteen_adapters_install_parity_and_healthcheck(self):
         adapters = list_adapters()
-        self.assertEqual(len(adapters), 12)
+        self.assertEqual(len(adapters), 13)
         with TemporaryDirectory() as td:
             td_path = Path(td)
             # Every case must pass plain, ssot, and ssot_plus_search with identical initial fixture hashes
@@ -347,7 +368,7 @@ class ExternalSuiteContractTests(unittest.TestCase):
                         if rel != "AGENTS.md":
                             self.assertEqual(after.get(rel), sha, f"{case_id}/{arm} altered {rel}")
 
-            # Every one of the 12 adapters must install cleanly on both Format 4 and Format 5 cases
+            # Every one of the 13 adapters must install cleanly on both Format 4 and Format 5 cases
             for case_id in ("ext_a1_urllib3_redirect_headers", "ext_a2_vite_fs_access_boundary"):
                 for arm in adapters:
                     adapter = get_adapter(arm)
@@ -359,15 +380,15 @@ class ExternalSuiteContractTests(unittest.TestCase):
                     before = ext._repo_hashes(ws)
                     paired.bench_run.init_git(ws)
                     rec = adapter.install_and_wire(
-                        ws, meta, "codex", td_path / "logs" / f"12-{case_id}-{arm}",
+                        ws, meta, "codex", td_path / "logs" / f"13-{case_id}-{arm}",
                         bundle=ROOT, state_dir=ws / ".arena-state",
                     )
                     ok, detail = adapter.healthcheck(ws, rec)
-                    self.assertTrue(ok, f"12-arm {case_id}/{arm} unhealthy: {detail}")
+                    self.assertTrue(ok, f"13-arm {case_id}/{arm} unhealthy: {detail}")
                     after = ext._repo_hashes(ws)
                     for rel, sha in before.items():
                         if rel != "AGENTS.md":
-                            self.assertEqual(after.get(rel), sha, f"12-arm {case_id}/{arm} altered {rel}")
+                            self.assertEqual(after.get(rel), sha, f"13-arm {case_id}/{arm} altered {rel}")
 
     def test_stage3a_forensic_scorer_regressions(self):
         with TemporaryDirectory() as td:
