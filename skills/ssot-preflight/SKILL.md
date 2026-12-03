@@ -2,7 +2,7 @@
 name: ssot-preflight
 description: Read SSOT before substantive work in a repository or declared space. Follow its bounded lookup and edit routes. Skip pure commands and cosmetic edits.
 metadata:
-  protocol_version: "5.31"
+  protocol_version: "5.32"
   bundle: "SSOT-CONTEXT"
 ---
 
@@ -17,6 +17,7 @@ Use the explicit entry or default `SSOT/README.md`. Before opening linked owners
 - On a confirmed-invariant conflict (unless that loss is already accepted), stop and ask immediately without opening `protection-departure.md` or delegating subagents.
 - Format 5 uses named owners without requiring Git. Distinguish standing decisions from drafts and operators from approvers. Never open restricted sources.
 - Check `ENTRY` before broad listings (`ls`, `find`, `glob`), and never list, glob, search, or inspect restricted/untracked paths named there.
+- On large or multi-module workspaces when `ENTRY` is large or does not directly name the file answering the task (never on small entries or named-file typos), run the companion CLI (`ssot-tools/ssot` beside your agent's `skills/`, e.g. `.agents/ssot-tools/ssot` or `.dsh/ssot-tools/ssot`) via `ssot search "<query>" --exclude <restricted>` before reading long entries or running manual scans; fall back to bounded manual search if absent.
 - On routine reads, lookups, and scoped edits covered by this Routine Core, batch the entry and named owners in one step—do NOT open `memory-model.md` or `context-spaces.md` unless handling format migration, conflicting multi-space structure, or unfamiliar register/tiering edge cases.
 - If a scoped bugfix, refactor, or typo changes no durable rule, invariant, decision, or reusable pitfall, finish directly without loading `ssot-closeout`.
 - When the user's request clearly records, reverses, or updates a durable rule/decision, read `ssot-closeout/SKILL.md` in the same initial batch as the entry and owners.

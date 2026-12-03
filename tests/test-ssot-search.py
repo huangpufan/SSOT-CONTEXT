@@ -227,11 +227,23 @@ class SearchTests(unittest.TestCase):
         hit, = self.search("needle")["results"]
         self.assertEqual((hit["heading"], hit["end_line"]), ("# Working", 8))
 
+    def test_installed_toolkits_are_excluded_but_project_toolkits_are_searchable(self):
+        visible = "modules/ssot-tools/owner.md"
+        paths = [visible, ".agents/ssot-tools/owner.md", ".dsh/ssot-tools/owner.md"]
+        for path in paths:
+            self.put(path, "toolkitneedle")
+        for scope in ([], ["--paths", *paths]):
+            with self.subTest(scope=scope):
+                hits = self.search("toolkitneedle", *scope)["results"]
+                self.assertEqual([hit["path"] for hit in hits], [visible])
+
     def test_exclusions_before_open_and_scope_before_enumeration(self):
         # Trace the actual os.open / scandir calls around the production entry point.
         self.put("public/ok.md", "# public\nvalid")
         blocked = ["restricted", ".git", "__pycache__", ".venv", "venv", "node_modules",
-                   ".agents/skills", ".claude/skills", ".codex/skills", ".dsh/skills", "private", "private-other"]
+                   ".agents/skills", ".claude/skills", ".codex/skills", ".dsh/skills",
+                   ".agents/ssot-tools", ".claude/ssot-tools", ".codex/ssot-tools", ".dsh/ssot-tools",
+                   "private", "private-other"]
         for path in blocked:
             self.put(path + "/secret.md", "private secret sentinel")
         real_open, real_scandir = os.open, os.scandir

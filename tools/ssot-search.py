@@ -144,7 +144,7 @@ def match_glob(path, pattern):
 
 def excluded(path, args):
     name = os.path.basename(path)
-    if name in SKIP or (name == "skills" and os.path.basename(os.path.dirname(path)) in SKILL_HOSTS):
+    if name in SKIP or (name in {"skills", "ssot-tools"} and os.path.basename(os.path.dirname(path)) in SKILL_HOSTS):
         return True
     if not args.include_cold and cold_path(path):
         return True
