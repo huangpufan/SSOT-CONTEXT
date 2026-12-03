@@ -301,11 +301,6 @@ def prepare(args):
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     bundle = root / 'bundle'
     paired.freeze_bundle(args.bundle.resolve(), bundle)
-    for name in ('ssot-search.py', 'ssot-backlinks.py'):
-        source = args.bundle / 'tools' / name
-        if source.exists():
-            (bundle / 'tools').mkdir(exist_ok=True)
-            shutil.copy2(source, bundle / 'tools' / name)
     plan = dict(schema=1, host=host, provider=provider, model=model, reasoning=args.reasoning,
                 timeout=args.timeout, arms=arms, suites=suites, scale=args.scale, sharded=args.sharded,
                 floor=floor, statistical_plan=statistical_plan, harness=harness_digest(),

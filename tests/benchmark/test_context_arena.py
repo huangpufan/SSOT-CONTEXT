@@ -753,6 +753,8 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'cached_inp
         ssot_ho = next(u for u in plan['units']
                        if u['arm'] == 'ssot' and u['case'] == 'h_f4_en_telemetry_retention')
         self.assertTrue((self.root / ssot_ho['path'] / 'workspace/.dsh/skills/telemetry-ops/SKILL.md').is_file())
+        dsh_cli = self.root / ssot_ho['path'] / 'workspace/.dsh/ssot-tools/ssot'
+        self.assertTrue(dsh_cli.is_file() and os.access(dsh_cli, os.X_OK))
         self.assertGreater(ssot_ho['resident_bytes'], 0)
 
         if not shutil.which('bwrap'):

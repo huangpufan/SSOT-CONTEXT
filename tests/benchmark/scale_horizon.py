@@ -1869,11 +1869,6 @@ def prepare(args) -> dict:
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     bundle = root / 'bundle'
     paired.freeze_bundle(args.bundle.resolve(), bundle)
-    for name in ('ssot-search.py', 'ssot-backlinks.py'):
-        source = args.bundle / 'tools' / name
-        if source.exists():
-            (bundle / 'tools').mkdir(exist_ok=True)
-            shutil.copy2(source, bundle / 'tools' / name)
 
     probes = list(probe_schedule(args.shifts))
     plan = dict(

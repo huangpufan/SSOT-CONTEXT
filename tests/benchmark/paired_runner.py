@@ -772,6 +772,8 @@ def freeze_bundle(source: Path, target: Path) -> dict:
     for name in ("VERSION", "install.sh"):
         shutil.copy2(source / name, target / name)
     shutil.copytree(source / "skills", target / "skills", ignore=shutil.ignore_patterns("__pycache__"))
+    if (source / "tools").is_dir():
+        shutil.copytree(source / "tools", target / "tools", ignore=shutil.ignore_patterns("__pycache__"))
     return T.tree_snapshot(target)
 
 
