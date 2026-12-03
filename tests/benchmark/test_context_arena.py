@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import patch
 
@@ -381,8 +382,16 @@ class LifecycleTests(unittest.TestCase):
         pid = (root / 'child').read_text().strip()
         proc = Path('/proc') / pid / 'stat'
         # Some container PID 1 implementations collect killed zombies asynchronously.
-        if proc.exists():
-            self.assertEqual(proc.read_text().split()[2], 'Z')
+        deadline = time.monotonic() + 1.0
+        while proc.exists():
+            try:
+                state = proc.read_text().split()[2]
+            except FileNotFoundError:
+                break
+            if state == 'Z' or time.monotonic() >= deadline:
+                self.assertEqual(state, 'Z')
+                break
+            time.sleep(0.02)
 
     @unittest.skipUnless(shutil.which('bwrap'), 'requires Linux bubblewrap')
     def test_offline_subject_through_real_runner(self):

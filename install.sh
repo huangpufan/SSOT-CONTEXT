@@ -1582,6 +1582,16 @@ find_local_installed_template() {
   return 0
 }
 
+# Validate UTF-8 without tripping macOS Citrus iconv's 1024-byte multibyte chunk boundary bug.
+is_valid_utf8() {
+  local file="$1"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import sys; open(sys.argv[1], "rb").read().decode("utf-8")' "$file" 2>/dev/null
+  else
+    iconv -f UTF-8 -t UTF-8 "$file" >/dev/null 2>&1
+  fi
+}
+
 # Populate BLOCK_REAL_TARGET, BLOCK_CURRENT, BLOCK_EXPECTED, BLOCK_FMT, BLOCK_LANG, BLOCK_LEGACY.
 prepare_block_check() {
   [[ -n "$ARG_BLOCK_FILE" ]] || die "missing instruction file path"
@@ -1599,7 +1609,7 @@ prepare_block_check() {
   LOCAL_BLOCK_ALT_VERS=()
   BLOCK_REAL_TARGET="$(resolve_block_target "$ARG_BLOCK_FILE")"
 
-  if ! iconv -f UTF-8 -t UTF-8 "$BLOCK_REAL_TARGET" >/dev/null 2>&1; then
+  if ! is_valid_utf8 "$BLOCK_REAL_TARGET"; then
     err "instruction file is not valid UTF-8: $ARG_BLOCK_FILE"
     return 1
   fi
@@ -1766,11 +1776,13 @@ run_sync_block() {
   printf '%s\n' "$BLOCK_EXPECTED" > "$BLOCK_PAYLOAD_TMP"
 
   local last_line final_newline
-  last_line="$(awk 'END {print NR}' "$BLOCK_REAL_TARGET")"
-  final_newline="$(tail -c 1 "$BLOCK_REAL_TARGET" | wc -l)"
+  last_line="$(awk 'END {print NR + 0}' "$BLOCK_REAL_TARGET")"
+  final_newline="$(tail -c 1 "$BLOCK_REAL_TARGET" | wc -l | tr -d '[:space:]')"
   SSOT_BLOCK_PAYLOAD="$BLOCK_PAYLOAD_TMP" awk -v last="$last_line" -v final="$final_newline" '
     BEGIN {
       payload = ENVIRON["SSOT_BLOCK_PAYLOAD"]
+      last += 0
+      final += 0
     }
     {
       clean = $0

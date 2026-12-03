@@ -118,7 +118,8 @@ class FixtureAndNeutralityTests(unittest.TestCase):
             '--prepare', '--output', str(prep), '--layout', 'neutral',
             '--shifts', '8', '--arms', 'all', '--repeats', '1',
         ])
-        self.assertEqual(rc, 0)
+        expected_rc = 0 if all(get_adapter(a).available() for a in list_adapters()) else 1
+        self.assertEqual(rc, expected_rc)
         plan, _ = sh.load_plan(prep)
         self.assertEqual(plan['layouts'], ['neutral'])
         self.assertEqual(len(plan['chains']), len(list_adapters()))

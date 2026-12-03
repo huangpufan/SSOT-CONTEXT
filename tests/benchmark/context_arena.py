@@ -752,9 +752,9 @@ def score_turn(unit, directory, root, phase, before, turn, access, *, host='code
                 node_path = Path(which_node)
         if node_path is not None:
             node_dir = node_path.resolve().parent
+            score_paths.insert(0, str(node_dir))
             if not node_dir.is_relative_to('/usr'):
                 extra_ro.append(node_dir)
-                score_paths.insert(0, str(node_dir))
     cmd = system_sandbox() + ['--clearenv', '--setenv', 'PATH', os.pathsep.join(dict.fromkeys(score_paths)),
                               '--setenv', 'HOME', '/tmp', '--setenv', 'PYTHONDONTWRITEBYTECODE', '1']
     for path in (HERE, HERE.parent / 'run-performance-trials.py', bundle, repo, initial, *extra_ro):
