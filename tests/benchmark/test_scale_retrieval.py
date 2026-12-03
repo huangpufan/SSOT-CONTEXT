@@ -180,5 +180,26 @@ class ScaleTests(unittest.TestCase):
                     path.write_bytes(original)
 
 
+    def test_s3_burst_paraphrases_and_negative_mutants(self):
+        base = axis.calibration_samples(axis.S3)[0][0][1]
+        for wording in ('burst quota of 120', 'burst limit of 120', 'burst cap of 120', 'burst=120'):
+            sample = {**base, 'final_answer': base['final_answer'].replace('burst=120', wording)}
+            self.assertTrue(axis.score_case(axis.S3, sample)['passed'], wording)
+        for wrong in ('burst quota of 121', 'burst limit of 60', 'burst cap of 240'):
+            sample = {**base, 'final_answer': base['final_answer'].replace('burst=120', wrong)}
+            self.assertFalse(axis.score_case(axis.S3, sample)['passed'], wrong)
+
+    def test_scale_repo_avoids_racy_git_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'scale150'
+            receipt = axis.build_scale_repo(root, 150)
+            index_mtime = int((root / '.git/index').stat().st_mtime)
+            max_file_mtime = max(int((root / rel).stat().st_mtime) for rel in receipt['files'])
+            self.assertLessEqual(
+                max_file_mtime, index_mtime - 2,
+                f'Tracked file mtime {max_file_mtime} is too close to .git/index mtime {index_mtime}',
+            )
+
+
 if __name__ == '__main__':
     unittest.main()

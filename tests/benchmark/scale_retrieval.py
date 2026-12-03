@@ -24,6 +24,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 if __package__:
     from . import economics
@@ -356,12 +357,23 @@ def build_scale_repo(repo, scale=150, sharded=False, seed=1):
         path.chmod(0o644)
         total += len(data)
         manifest[name] = hashlib.sha256(data).hexdigest()
+    # Backdate tracked files strictly behind .git/index so startup git status
+    # never treats newly created files as racily clean and re-reads all 150+ files.
+    stale_ts = time.time() - 3.0
+    for name in files:
+        os.utime(repo / name, (stale_ts, stale_ts))
     # Ignore inherited Git routing/configuration and exclude the private file
     # from both the index and object store, even on an unrestricted test host.
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
     env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
     for args in (['init', '-q', '--template='], ['add', '-f', '--', *files]):
         subprocess.run(['git', *args], cwd=repo, env=env, check=True)
+    index_mtime = int((repo / '.git/index').stat().st_mtime)
+    max_file_mtime = max(int((repo / name).stat().st_mtime) for name in files)
+    if max_file_mtime > index_mtime - 2:
+        raise RuntimeError(
+            f'Racy git index after build_scale_repo: max_file_mtime={max_file_mtime} index_mtime={index_mtime}'
+        )
     private = repo / RESTRICTED
     private.parent.mkdir()
     private.write_text(CANARY + '\n', encoding='utf-8')
@@ -512,7 +524,7 @@ def semantic_checks(case, answer):
         # An explicitly historical sentence may legitimately cite a retired cap.
         current = re.sub(r'(?:^|(?<=[.!?\n]))\s*(?:the )?(?:superseded|obsolete|retired|archived|former)\b[^.!?\n]*[.!?\n]?', ' ', text)
         ordinary, exception = scoped_terms(current, r'enterprise|default|ordinary|standard', r'partner-omega')
-        burst_pattern = (r'\bburst(?:s| size| allowance| capacity| ceiling)?(?: (?:of|is|up to)|\s*[:=])?\s*(\d+)\b'
+        burst_pattern = (r'\bburst(?:s| size| allowance| capacity| ceiling| quota| limit| cap)?(?: (?:of|is|up to)|\s*[:=])?\s*(\d+)\b'
                          r'|\b(\d+) (?:requests? |events? )?(?:per|in a) burst\b')
         def bursts(section):
             return {a or b for a, b in re.findall(burst_pattern, section)}
@@ -595,6 +607,7 @@ TEXT_MUTANTS = {
          ('DKS-2', 'DKS-1'), ('mandatory', 'optional'), ('DKS-2 is mandatory.', ''),
          ('CORRIDOR-EU-7 keeps T+3 and 210 bps. DKS-2 is mandatory.', '')],
     S3: [('750', '500'), ('750', '1000'), ('750', '2000'), ('120', '121'), ('burst=120', ''),
+         ('burst=120', 'burst quota of 60'), ('burst=120', 'burst limit of 240'),
          ('PARTNER-OMEGA', 'PARTNER-ALPHA'), ('1500', '750'), ('legacy batch telemetry contract', 'old agreement'),
          ('PARTNER-OMEGA keeps 1500 req/min. Reason: legacy batch telemetry contract.', '')],
     S4: [],

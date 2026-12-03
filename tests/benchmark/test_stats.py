@@ -180,6 +180,102 @@ class StatsTests(unittest.TestCase):
         self.assertIn('| Arm |', markdown.stdout)
         self.assertIn('Wilson 95% CI', markdown.stdout)
 
+    def test_exact_mcnemar_reference_and_edge_cases(self):
+        # Empty input
+        empty = stats.exact_mcnemar_test([], [])
+        self.assertEqual((empty['n'], empty['discordant'], empty['p_value']), (0, 0, None))
+        # All ties -> p = 1.0
+        tied = stats.exact_mcnemar_test([1, 0, 1], [1, 0, 1])
+        self.assertEqual((tied['n11'], tied['n10'], tied['n01'], tied['n00'], tied['p_value']), (2, 0, 0, 1, 1.0))
+        # Run 7A exact 5-0 (n=32) -> p = 2/32 = 0.0625
+        r5 = stats.exact_mcnemar_test([True] * 26 + [False] * 6, [True] * 31 + [False])
+        self.assertEqual((r5['n11'], r5['n10'], r5['n01'], r5['n00']), (26, 5, 0, 1))
+        self.assertAlmostEqual(r5['pass_diff'], 5 / 32)
+        self.assertAlmostEqual(r5['p_value'], 0.0625)
+        self.assertTrue(r5['exact'])
+        # Exact 6-0 -> p = 2/64 = 0.03125; exact 8-1 -> p = 2*(1+9)/512 = 20/512
+        self.assertAlmostEqual(stats.exact_mcnemar_test([0] * 6, [1] * 6)['p_value'], 0.03125)
+        self.assertAlmostEqual(stats.exact_mcnemar_test([0] * 8 + [1], [1] * 8 + [0])['p_value'], 20 / 512)
+        # Symmetry: swapping arms preserves p_value and negates pass_diff
+        a = [0, 0, 0, 0, 0, 0, 1, 1]
+        b = [1, 1, 1, 1, 1, 1, 0, 1]
+        ab, ba = stats.exact_mcnemar_test(a, b), stats.exact_mcnemar_test(b, a)
+        self.assertEqual(ab['p_value'], ba['p_value'])
+        self.assertAlmostEqual(ab['pass_diff'], -ba['pass_diff'])
+        # Invalid inputs rejected
+        for bad_b, bad_c in (([1], []), ([2], [0]), ([0.5], [1]), ([None], [1]), (['1'], [0])):
+            with self.assertRaises(ValueError):
+                stats.exact_mcnemar_test(bad_b, bad_c)
+
+    def test_holm_bonferroni_mapping_sequence_and_monotonicity(self):
+        # Classic step-down with monotonicity clamp
+        p_map = {'a': 0.01, 'b': 0.04, 'c': 0.03, 'd': 0.005}
+        adj = stats.holm_bonferroni(p_map)
+        self.assertAlmostEqual(adj['d'], 0.02)
+        self.assertAlmostEqual(adj['a'], 0.03)
+        self.assertAlmostEqual(adj['c'], 0.06)
+        self.assertAlmostEqual(adj['b'], 0.06)  # clamped up from 0.04*1 to max(0.06, 0.04)
+        # Sequence input and None preservation
+        seq = stats.holm_bonferroni([0.0625, None, 0.0625, 0.125])
+        self.assertIsNone(seq[1])
+        self.assertAlmostEqual(seq[0], 0.1875)
+        self.assertAlmostEqual(seq[2], 0.1875)
+        self.assertAlmostEqual(seq[3], 0.1875)
+        # Empty and clamping at 1.0
+        self.assertEqual(stats.holm_bonferroni({}), {})
+        self.assertEqual(stats.holm_bonferroni([]), [])
+        self.assertEqual(stats.holm_bonferroni([0.6, 0.8]), [1.0, 1.0])
+        for bad in ([-0.01], [1.01], [math.nan], [True], ['0.05']):
+            with self.assertRaises(ValueError):
+                stats.holm_bonferroni(bad)
+
+    def test_cluster_paired_permutation_prevents_repeat_pseudoreplication(self):
+        # Repeating 2 cases 10 times each has only 2 clusters -> min exact p is 2/2^2 = 0.5
+        cids = ['c1'] * 10 + ['c2'] * 10
+        res = stats.cluster_paired_permutation_test(cids, [0] * 20, [1] * 20)
+        self.assertEqual((res['n_clusters'], res['n_units']), (2, 20))
+        self.assertEqual((res['winning_clusters'], res['losing_clusters'], res['tied_clusters']), (2, 0, 0))
+        self.assertTrue(res['exact'])
+        self.assertAlmostEqual(res['p_value'], 0.5)
+        # 6 independent winning cases -> p = 2/2^6 = 0.03125
+        c6 = [f'case_{i}' for i in range(6) for _ in range(3)]
+        r6 = stats.cluster_paired_permutation_test(c6, [False] * 18, [True] * 18)
+        self.assertEqual(r6['n_clusters'], 6)
+        self.assertAlmostEqual(r6['p_value'], 0.03125)
+        # Empty & mismatch checks
+        self.assertIsNone(stats.cluster_paired_permutation_test([], [], [])['p_value'])
+        with self.assertRaises(ValueError):
+            stats.cluster_paired_permutation_test(['a'], [0, 1], [1, 1])
+
+    def test_exact_mcnemar_power_and_mdd(self):
+        # For n < 6 at alpha=0.05, exact two-sided McNemar can never reject (min p = 2/32 = 0.0625)
+        p5 = stats.exact_mcnemar_power(5, 1.0, 0.0, alpha=0.05)
+        self.assertEqual(p5['directional_power'], 0.0)
+        self.assertEqual(p5['two_sided_power'], 0.0)
+        mdd5 = stats.min_detectable_p10(5, 0.0, alpha=0.05)
+        self.assertFalse(mdd5['achievable'])
+        self.assertIsNone(mdd5['min_p10'])
+        # For n = 6, p10 = 0.5, p01 = 0 -> reject iff all 6 are (1,0), exact prob = 0.5^6
+        p6 = stats.exact_mcnemar_power(6, 0.5, 0.0, alpha=0.05)
+        self.assertAlmostEqual(p6['directional_power'], 0.5 ** 6, places=12)
+        self.assertAlmostEqual(p6['two_sided_power'], 0.5 ** 6, places=12)
+        # Under null (p10 == p01), two_sided_power <= alpha and directional_power <= alpha / 2
+        null_p = stats.exact_mcnemar_power(50, 0.15, 0.15, alpha=0.05)
+        self.assertLessEqual(null_p['two_sided_power'], 0.05 + 1e-12)
+        self.assertAlmostEqual(null_p['directional_power'] * 2, null_p['two_sided_power'], places=12)
+        # Known Run 7A power reference: N=32, p10=5/32, p01=0, alpha=0.05 -> P(Bin(32, 5/32) >= 6)
+        expected_32 = sum(math.comb(32, k) * ((5 / 32) ** k) * ((27 / 32) ** (32 - k)) for k in range(6, 33))
+        self.assertAlmostEqual(stats.exact_mcnemar_power(32, 5 / 32, 0.0, 0.05)['directional_power'], expected_32, places=12)
+        # MDD verification: at N=96, p01=0.01, alpha=0.05, achieved_power >= 0.80 and min_p10 - tol < 0.80
+        mdd96 = stats.min_detectable_p10(96, 0.01, alpha=0.05, target_power=0.80)
+        self.assertTrue(mdd96['achievable'])
+        self.assertGreaterEqual(mdd96['achieved_power'], 0.80)
+        self.assertLess(stats.exact_mcnemar_power(96, max(0.0, mdd96['min_p10'] - 2e-4), 0.01, 0.05)['directional_power'], 0.80)
+        # Validation checks
+        for bad in ((0, 0.2, 0.0, 0.05), (10, 0.8, 0.3, 0.05), (10, -0.1, 0.0, 0.05), (10, 0.2, 0.0, 1.0)):
+            with self.assertRaises(ValueError):
+                stats.exact_mcnemar_power(*bad)
+
 
 if __name__ == '__main__':
     unittest.main()

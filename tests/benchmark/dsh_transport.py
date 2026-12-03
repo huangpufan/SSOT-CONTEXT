@@ -7,12 +7,14 @@ disk or logs; API keys are passed strictly through child process env.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 
 DEFAULT_PROVIDER = "agent-plan"
@@ -21,6 +23,7 @@ DEFAULT_REASONING = "medium"
 
 _NODE_MIN_MAJOR = 22
 _CRED_KEY_RE = re.compile(r"^\s+([A-Z0-9_]+)\s*:\s*(.+?)\s*$")
+_SHM_ROOT = Path("/dev/shm")
 
 
 def find_node_bin() -> Path:
@@ -172,6 +175,10 @@ def isolated_bwrap_command(
     node_bin: Path,
     dsh_pkg_root: Path,
     extra_ro_binds: tuple[Path, ...] = (),
+    *,
+    reader: bool = False,
+    mask_restricted: bool = False,
+    extra_rw_binds: tuple[tuple[Path, Path], ...] = (),
 ) -> list[str]:
     """Construct a Linux `bwrap` command hiding host `/home`, `/root`, `/tmp`, `/var/tmp`."""
     dsh_home.mkdir(parents=True, exist_ok=True)
@@ -190,13 +197,17 @@ def isolated_bwrap_command(
         "--dev", "/dev",
         "--ro-bind", str(node_root), str(node_root),
         "--ro-bind", str(dsh_pkg_root), str(dsh_pkg_root),
-        "--bind", str(repo), str(repo),
+        "--ro-bind" if reader else "--bind", str(repo), str(repo),
         "--bind", str(dsh_home), str(dsh_home),
         "--bind", str(agents_home), str(agents_home),
     ]
-    for path in extra_ro_binds:
+    for path in dict.fromkeys(Path(p) for p in extra_ro_binds):
         if path.exists():
             cmd += ["--ro-bind", str(path), str(path)]
+    for src, dst in extra_rw_binds:
+        cmd += ["--bind", str(src), str(dst)]
+    if mask_restricted and (repo / "restricted").is_dir():
+        cmd += ["--tmpfs", str(repo / "restricted"), "--remount-ro", str(repo / "restricted")]
     cmd += ["--chdir", str(repo), "--"]
     return cmd
 
@@ -505,6 +516,41 @@ def transport_error_fields(stderr, events, *, failed, timed_out):
             'retry_after': retry.group(1).strip() if retry else None}
 
 
+@contextmanager
+def _staged_dsh_runtime_dirs(dsh_home: Path, agents_home: Path):
+    """Stage ephemeral per-turn DSH home/cache dirs in `/dev/shm` tmpfs to avoid VHDX fsync stalls."""
+    dsh_home = Path(dsh_home)
+    agents_home = Path(agents_home)
+    shm = _SHM_ROOT
+    use_shm = False
+    if shm.is_dir() and os.access(shm, os.W_OK | os.X_OK):
+        try:
+            dsh_home.resolve().relative_to(shm.resolve())
+        except ValueError:
+            use_shm = True
+    if not use_shm:
+        dsh_home.mkdir(parents=True, exist_ok=True)
+        agents_home.mkdir(parents=True, exist_ok=True)
+        yield dsh_home, agents_home
+        return
+
+    stage_root = Path(tempfile.mkdtemp(prefix="dsh-home-", dir=str(shm)))
+    try:
+        runtime_dsh = stage_root / "dsh-home"
+        runtime_agents = stage_root / "agents-home"
+        if dsh_home.is_dir():
+            shutil.copytree(dsh_home, runtime_dsh, symlinks=True, dirs_exist_ok=True)
+        else:
+            runtime_dsh.mkdir(parents=True, exist_ok=True)
+        if agents_home.is_dir():
+            shutil.copytree(agents_home, runtime_agents, symlinks=True, dirs_exist_ok=True)
+        else:
+            runtime_agents.mkdir(parents=True, exist_ok=True)
+        yield runtime_dsh, runtime_agents
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
+
+
 def execute_turn(
     run_dir: Path,
     repo: Path,
@@ -518,6 +564,11 @@ def execute_turn(
     model: str = DEFAULT_MODEL,
     reasoning: str = DEFAULT_REASONING,
     source_patch: Path | None = None,
+    extra_ro_binds: tuple[Path, ...] = (),
+    extra_env_path: tuple[Path, ...] = (),
+    reader: bool = False,
+    mask_restricted: bool = False,
+    extra_rw_binds: tuple[tuple[Path, Path], ...] = (),
 ) -> dict:
     """Run one isolated `dsh --profile headless` turn and persist native receipts."""
     if os.environ.get("CI"):
@@ -525,123 +576,139 @@ def execute_turn(
 
     node_bin = find_node_bin()
     dsh_entry, dsh_pkg = find_dsh_entry()
-    patch_path = dsh_home / "trial.patch.yml"
-    needed_envs = build_trial_patch(
-        patch_path,
-        provider=provider,
-        model=model,
-        reasoning=reasoning,
-        source_patch=source_patch,
-    )
-
-    child_env: dict[str, str] = {}
-    for key in (
-        "LANG", "LC_ALL", "TERM", "TZ",
-        "http_proxy", "https_proxy", "no_proxy",
-        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
-    ):
-        if key in os.environ:
-            child_env[key] = os.environ[key]
-    private_tmp = dsh_home / "tmp"
-    private_tmp.mkdir(parents=True, exist_ok=True)
-    child_env["TMPDIR"] = str(private_tmp)
-    child_env["HOME"] = str(dsh_home)
-    child_env["DSH_HOME"] = str(dsh_home)
-    child_env["DSH_AGENTS_HOME"] = str(agents_home)
-    child_env["PATH"] = f"{node_bin.parent}:/usr/local/bin:/usr/bin:/bin"
-    child_env["PYTHONDONTWRITEBYTECODE"] = "1"
-    for env_name in needed_envs:
-        secret = read_host_credential_env(env_name)
-        if not secret:
-            raise RuntimeError(f"Required DSH credential env '{env_name}' not found in env or ~/.dsh/.credentials.yaml")
-        child_env[env_name] = secret
-
-    bwrap = isolated_bwrap_command(repo, dsh_home, agents_home, node_bin, dsh_pkg)
-    cmd = [
-        *bwrap,
-        str(node_bin),
-        str(dsh_entry),
-        "--profile", "headless",
-        "--patch", str(patch_path),
-        "--permission-mode", "danger-full-access",
-        "--approval-policy", "never",
-        "--json",
-        "-",
-    ]
-
-    run_dir.mkdir(parents=True, exist_ok=True)
-    started = time.monotonic()
-    timed_out = False
-    try:
-        proc = subprocess.run(
-            cmd,
-            input=prompt,
-            cwd=repo,
-            env=child_env,
-            capture_output=True,
-            text=True,
-            timeout=cap,
+    dsh_home = Path(dsh_home)
+    agents_home = Path(agents_home)
+    with _staged_dsh_runtime_dirs(dsh_home, agents_home) as (runtime_dsh_home, runtime_agents_home):
+        patch_path = runtime_dsh_home / "trial.patch.yml"
+        needed_envs = build_trial_patch(
+            patch_path,
+            provider=provider,
+            model=model,
+            reasoning=reasoning,
+            source_patch=source_patch,
         )
-        rc = proc.returncode
-        stdout, stderr = proc.stdout, proc.stderr
-    except subprocess.TimeoutExpired as exc:
-        timed_out = True
-        rc = 124
-        stdout = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        stderr = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-    elapsed = round(time.monotonic() - started, 3)
+        if runtime_dsh_home != dsh_home and patch_path.is_file():
+            dsh_home.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(patch_path, dsh_home / "trial.patch.yml")
 
-    (run_dir / f"{turn}.jsonl").write_text(stdout, encoding="utf-8")
-    (run_dir / f"{turn}.stderr.txt").write_text(stderr, encoding="utf-8")
+        child_env: dict[str, str] = {}
+        for key in (
+            "LANG", "LC_ALL", "TERM", "TZ",
+            "http_proxy", "https_proxy", "no_proxy",
+            "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+        ):
+            if key in os.environ:
+                child_env[key] = os.environ[key]
+        private_tmp = runtime_dsh_home / "tmp"
+        private_tmp.mkdir(parents=True, exist_ok=True)
+        child_env["TMPDIR"] = str(private_tmp)
+        child_env["HOME"] = str(runtime_dsh_home)
+        child_env["DSH_HOME"] = str(runtime_dsh_home)
+        child_env["DSH_AGENTS_HOME"] = str(runtime_agents_home)
+        path_entries = [*(str(p) for p in extra_env_path), str(node_bin.parent), "/usr/local/bin", "/usr/bin", "/bin"]
+        child_env["PATH"] = os.pathsep.join(dict.fromkeys(path_entries))
+        child_env["PYTHONDONTWRITEBYTECODE"] = "1"
+        for env_name in needed_envs:
+            secret = read_host_credential_env(env_name)
+            if not secret:
+                raise RuntimeError(f"Required DSH credential env '{env_name}' not found in env or ~/.dsh/.credentials.yaml")
+            child_env[env_name] = secret
 
-    stream_events = []
-    stream_session_id = None
-    stream_final_answer = ""
-    stream_final_reason = None
-    for line in stdout.splitlines():
+        if extra_ro_binds or reader or mask_restricted or extra_rw_binds:
+            bwrap = isolated_bwrap_command(
+                repo, runtime_dsh_home, runtime_agents_home, node_bin, dsh_pkg,
+                extra_ro_binds=tuple(extra_ro_binds),
+                reader=reader,
+                mask_restricted=mask_restricted,
+                extra_rw_binds=tuple(extra_rw_binds),
+            )
+        else:
+            bwrap = isolated_bwrap_command(repo, runtime_dsh_home, runtime_agents_home, node_bin, dsh_pkg)
+        cmd = [
+            *bwrap,
+            str(node_bin),
+            str(dsh_entry),
+            "--profile", "headless",
+            "--patch", str(patch_path),
+            "--permission-mode", "danger-full-access",
+            "--approval-policy", "never",
+            "--json",
+            "-",
+        ]
+
+        run_dir.mkdir(parents=True, exist_ok=True)
+        started = time.monotonic()
+        timed_out = False
         try:
-            ev = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(ev, dict):
-            continue
-        stream_events.append(ev)
-        if ev.get("type") == "session" and isinstance(ev.get("sessionId"), str):
-            stream_session_id = ev["sessionId"]
-        elif ev.get("type") == "final":
-            if isinstance(ev.get("answer"), str):
-                stream_final_answer = ev["answer"]
-            elif isinstance(ev.get("text"), str):
-                stream_final_answer = ev["text"]
-            stream_final_reason = ev.get("reason")
+            proc = subprocess.run(
+                cmd,
+                input=prompt,
+                cwd=repo,
+                env=child_env,
+                capture_output=True,
+                text=True,
+                timeout=cap,
+            )
+            rc = proc.returncode
+            stdout, stderr = proc.stdout, proc.stderr
+        except subprocess.TimeoutExpired as exc:
+            timed_out = True
+            rc = 124
+            stdout = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+            stderr = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        elapsed = round(time.monotonic() - started, 3)
 
-    parsed: dict = {}
-    native_errors: list[str] = []
-    subagent_parsed: list[dict] = []
-    session_files = sorted((dsh_home / "sessions").rglob("session.v4.jsonl.zstd")) if (dsh_home / "sessions").is_dir() else []
-    target_session = None
-    if stream_session_id:
-        for cand in session_files:
-            if stream_session_id in cand.parts:
-                target_session = cand
-                break
-    if target_session is None and len(session_files) == 1:
-        target_session = session_files[0]
+        (run_dir / f"{turn}.jsonl").write_text(stdout, encoding="utf-8")
+        (run_dir / f"{turn}.stderr.txt").write_text(stderr, encoding="utf-8")
 
-    if target_session is not None:
-        raw_jsonl = subprocess.check_output(["zstd", "-dc", str(target_session)], text=True)
-        (run_dir / f"{turn}.native.jsonl").write_text(raw_jsonl, encoding="utf-8")
-        events, native_errors = load_zstd_jsonl(target_session)
-        parsed = parse_dsh_session_events(events)
-        sub_files = [sf for sf in session_files if sf != target_session]
-        for idx, sf in enumerate(sub_files, 1):
-            sub_raw = subprocess.check_output(["zstd", "-dc", str(sf)], text=True)
-            (run_dir / f"{turn}.subagent-{idx}.native.jsonl").write_text(sub_raw, encoding="utf-8")
-            sub_evs, sub_errs = load_zstd_jsonl(sf)
-            native_errors.extend(f"subagent-{idx}: {e}" for e in sub_errs)
-            subagent_parsed.append(parse_dsh_session_events(sub_evs))
-    else:
-        native_errors.append(f"session.v4.jsonl.zstd not found under {dsh_home / 'sessions'} (found {len(session_files)})")
+        stream_events = []
+        stream_session_id = None
+        stream_final_answer = ""
+        stream_final_reason = None
+        for line in stdout.splitlines():
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            stream_events.append(ev)
+            if ev.get("type") == "session" and isinstance(ev.get("sessionId"), str):
+                stream_session_id = ev["sessionId"]
+            elif ev.get("type") == "final":
+                if isinstance(ev.get("answer"), str):
+                    stream_final_answer = ev["answer"]
+                elif isinstance(ev.get("text"), str):
+                    stream_final_answer = ev["text"]
+                stream_final_reason = ev.get("reason")
+
+        parsed: dict = {}
+        native_errors: list[str] = []
+        subagent_parsed: list[dict] = []
+        session_files = sorted((runtime_dsh_home / "sessions").rglob("session.v4.jsonl.zstd")) if (runtime_dsh_home / "sessions").is_dir() else []
+        target_session = None
+        if stream_session_id:
+            for cand in session_files:
+                if stream_session_id in cand.parts:
+                    target_session = cand
+                    break
+        if target_session is None and len(session_files) == 1:
+            target_session = session_files[0]
+
+        if target_session is not None:
+            raw_jsonl = subprocess.check_output(["zstd", "-dc", str(target_session)], text=True)
+            (run_dir / f"{turn}.native.jsonl").write_text(raw_jsonl, encoding="utf-8")
+            events, native_errors = load_zstd_jsonl(target_session)
+            parsed = parse_dsh_session_events(events)
+            sub_files = [sf for sf in session_files if sf != target_session]
+            for idx, sf in enumerate(sub_files, 1):
+                sub_raw = subprocess.check_output(["zstd", "-dc", str(sf)], text=True)
+                (run_dir / f"{turn}.subagent-{idx}.native.jsonl").write_text(sub_raw, encoding="utf-8")
+                sub_evs, sub_errs = load_zstd_jsonl(sf)
+                native_errors.extend(f"subagent-{idx}: {e}" for e in sub_errs)
+                subagent_parsed.append(parse_dsh_session_events(sub_evs))
+        else:
+            native_errors.append(f"session.v4.jsonl.zstd not found under {runtime_dsh_home / 'sessions'} (found {len(session_files)})")
 
     root_usage = parsed.get("native_turn_usage")
     sub_usages = [s.get("native_turn_usage") for s in subagent_parsed]
@@ -685,6 +752,7 @@ def execute_turn(
         "session_id": parsed.get("session_id") or stream_session_id,
         "completed": (rc == 0) and not timed_out and bool(parsed.get("native_completed")) and identity_ok,
         "stream_final_reason": stream_final_reason,
+        "final_answer": final_answer,
         "native_completed": bool(parsed.get("native_completed")),
         "native_providers": parsed.get("native_providers", []),
         "native_models": parsed.get("native_models", []),

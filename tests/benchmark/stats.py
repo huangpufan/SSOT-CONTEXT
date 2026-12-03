@@ -150,6 +150,238 @@ def wilson_interval(successes, total, *, z=1.959963984540054):
                 ci_low=max(0., center - half), ci_high=min(1., center + half))
 
 
+def _binary_pairs(baseline_pass, candidate_pass):
+    b, c = list(baseline_pass), list(candidate_pass)
+    if len(b) != len(c):
+        raise ValueError('paired samples must have equal lengths')
+    out_b, out_c = [], []
+    for name, src, dst in (('baseline_pass', b, out_b), ('candidate_pass', c, out_c)):
+        for x in src:
+            if isinstance(x, bool):
+                dst.append(int(x))
+            elif type(x) is int and x in (0, 1):
+                dst.append(x)
+            else:
+                raise ValueError(f'{name} must contain booleans or 0/1 integers')
+    return out_b, out_c
+
+
+def _exact_mcnemar_tail(n10, n01):
+    nd = n10 + n01
+    if nd == 0:
+        return 1.0
+    k = min(n10, n01)
+    if nd <= 1000:
+        tail = sum(math.comb(nd, i) for i in range(k + 1))
+        return min(1.0, math.ldexp(2.0 * tail, -nd))
+    lg_nd = math.lgamma(nd + 1)
+    log2 = math.log(2.0)
+    tail = sum(math.exp(lg_nd - math.lgamma(i + 1) - math.lgamma(nd - i + 1) - nd * log2)
+               for i in range(k + 1))
+    return min(1.0, 2.0 * tail)
+
+
+def exact_mcnemar_test(baseline_pass, candidate_pass):
+    """Exact two-sided McNemar test on matched binary pass/fail outcomes.
+
+    n10 counts candidate wins (candidate=1, baseline=0); n01 counts baseline wins
+    (candidate=0, baseline=1). pass_diff is candidate_rate - baseline_rate.
+    """
+    b, c = _binary_pairs(baseline_pass, candidate_pass)
+    n = len(b)
+    n11 = sum(x == 1 and y == 1 for x, y in zip(b, c))
+    n10 = sum(x == 0 and y == 1 for x, y in zip(b, c))
+    n01 = sum(x == 1 and y == 0 for x, y in zip(b, c))
+    n00 = sum(x == 0 and y == 0 for x, y in zip(b, c))
+    if not n:
+        return dict(n=0, n11=0, n10=0, n01=0, n00=0, discordant=0,
+                    baseline_rate=None, candidate_rate=None, pass_diff=None,
+                    p_value=None, exact=True)
+    b_rate = sum(b) / n
+    c_rate = sum(c) / n
+    return dict(n=n, n11=n11, n10=n10, n01=n01, n00=n00, discordant=n10 + n01,
+                baseline_rate=b_rate, candidate_rate=c_rate, pass_diff=c_rate - b_rate,
+                p_value=_exact_mcnemar_tail(n10, n01), exact=True)
+
+
+def holm_bonferroni(p_values):
+    """Step-down Holm-Bonferroni multiple-comparison adjustment.
+
+    Accepts a mapping {label: p} or a sequence [p, ...]. Preserves None entries
+    as unobserved (excluded from family size m); rejects invalid p-values.
+    """
+    is_mapping = isinstance(p_values, dict)
+    items = list(p_values.items()) if is_mapping else list(enumerate(p_values))
+    valid = []
+    for idx, (key, p) in enumerate(items):
+        if p is None:
+            continue
+        if isinstance(p, bool) or not isinstance(p, (int, float)) or not math.isfinite(p) or not 0.0 <= p <= 1.0:
+            raise ValueError(f'invalid p-value for {key!r}: {p!r}')
+        valid.append((float(p), idx, key))
+    m = len(valid)
+    valid.sort(key=lambda row: (row[0], row[1]))
+    adjusted = {}
+    running_max = 0.0
+    for rank, (p, _, key) in enumerate(valid):
+        value = min(1.0, max(running_max, p * (m - rank)))
+        running_max = value
+        adjusted[key] = value
+    if is_mapping:
+        return {key: (None if p is None else adjusted[key]) for key, p in items}
+    return [None if p is None else adjusted[idx] for idx, p in items]
+
+
+def cluster_paired_permutation_test(case_ids, baseline, candidate, *,
+                                    max_exact_n=16, n_mc=20000, seed=20261201):
+    """Cluster-robust paired sign-flip permutation test aggregated by independent case_id.
+
+    Averages matched pairs within each case before permuting cluster signs so
+    within-case repeats cannot masquerade as independent task generalization.
+    """
+    ids = list(case_ids)
+    raw_b, raw_c = list(baseline), list(candidate)
+    if not (len(ids) == len(raw_b) == len(raw_c)):
+        raise ValueError('case_ids, baseline and candidate must have equal lengths')
+    b = [int(x) if isinstance(x, bool) else x for x in raw_b]
+    c = [int(x) if isinstance(x, bool) else x for x in raw_c]
+    b, c = _pairs(b, c)
+    _positive_int(max_exact_n, 'max_exact_n')
+    _positive_int(n_mc, 'n_mc')
+    clusters = {}
+    for cid, bv, cv in zip(ids, b, c):
+        clusters.setdefault(cid, []).append((bv, cv))
+    ordered = sorted(clusters, key=lambda key: (str(type(key).__name__), str(key)))
+    cb = [statistics.mean(x for x, _ in clusters[cid]) for cid in ordered]
+    cc = [statistics.mean(y for _, y in clusters[cid]) for cid in ordered]
+    diffs = {cid: y - x for cid, x, y in zip(ordered, cb, cc)}
+    perm = exact_paired_permutation_test(cb, cc, max_exact_n=max_exact_n, n_mc=n_mc, seed=seed)
+    return dict(n_clusters=len(ordered), n_units=len(ids),
+                winning_clusters=sum(d > 0 for d in diffs.values()),
+                losing_clusters=sum(d < 0 for d in diffs.values()),
+                tied_clusters=sum(d == 0 for d in diffs.values()),
+                observed_mean_diff=perm['observed_mean_diff'],
+                p_value=perm['p_value'], exact=perm['exact'],
+                cluster_diffs=diffs)
+
+
+def _prob(value, name):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        raise ValueError(f'{name} must be a finite probability in [0, 1]')
+    return float(value)
+
+
+def exact_mcnemar_power(n, p10, p01, alpha=0.05):
+    """Exact trinomial power of two-sided exact McNemar test on n matched pairs.
+
+    p10 is P(candidate=1, baseline=0); p01 is P(candidate=0, baseline=1).
+    directional_power requires both two-sided p < alpha and n10 > n01.
+    """
+    _positive_int(n, 'n')
+    p10 = _prob(p10, 'p10')
+    p01 = _prob(p01, 'p01')
+    if p10 + p01 > 1.0 + 1e-12:
+        raise ValueError('p10 + p01 must not exceed 1')
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not math.isfinite(alpha) or not 0.0 < alpha < 1.0:
+        raise ValueError('alpha must be between zero and one')
+    p_disc = p10 + p01
+    p_tie = max(0.0, 1.0 - p_disc)
+    if p_disc <= 0.0:
+        return dict(n=n, p10=p10, p01=p01, alpha=float(alpha),
+                    directional_power=0.0, two_sided_power=0.0,
+                    expected_n10=0.0, expected_n01=0.0)
+    q = p10 / p_disc
+    lg = [math.lgamma(i + 1) for i in range(n + 1)]
+    log_disc = math.log(p_disc)
+    log_tie = math.log(p_tie) if p_tie > 0.0 else None
+    log_q = math.log(q) if q > 0.0 else None
+    log_1mq = math.log(1.0 - q) if q < 1.0 else None
+    power_dir = 0.0
+    power_two = 0.0
+    for nd in range(1, n + 1):
+        if n > nd and p_tie == 0.0:
+            continue
+        log_p_nd = lg[n] - lg[nd] - lg[n - nd] + nd * log_disc + ((n - nd) * log_tie if n > nd else 0.0)
+        if log_p_nd < -700.0:
+            continue
+        p_nd = math.exp(log_p_nd)
+        if p_nd < 1e-15:
+            continue
+        # Critical k_crit: largest k <= nd // 2 with exact two-sided p(nd - k, k) < alpha.
+        # Because exact_mcnemar_tail(nd - k, k) increases monotonically in k, binary search or
+        # cumulative scan finds the exact boundary.
+        k_crit = -1
+        if nd <= 1000:
+            cum = 0
+            for k in range(nd // 2 + 1):
+                cum += math.comb(nd, k)
+                if math.ldexp(2.0 * cum, -nd) < alpha:
+                    k_crit = k
+                else:
+                    break
+        else:
+            log2 = math.log(2.0)
+            cum = 0.0
+            for k in range(nd // 2 + 1):
+                cum += math.exp(lg[nd] - lg[k] - lg[nd - k] - nd * log2)
+                if 2.0 * cum < alpha:
+                    k_crit = k
+                else:
+                    break
+        if k_crit < 0:
+            continue
+        # Ensure directional split does not count ties (2*k == nd always has p == 1 >= alpha).
+        p_up = 0.0
+        p_lo = 0.0
+        for k in range(k_crit + 1):
+            if p01 == 0.0:
+                if k == 0:
+                    p_up += 1.0
+            elif p10 == 0.0:
+                if k == 0:
+                    p_lo += 1.0
+            else:
+                comb_log = lg[nd] - lg[k] - lg[nd - k]
+                p_up += math.exp(comb_log + (nd - k) * log_q + k * log_1mq)
+                p_lo += math.exp(comb_log + k * log_q + (nd - k) * log_1mq)
+        power_dir += p_nd * p_up
+        power_two += p_nd * (p_up + p_lo)
+    return dict(n=n, p10=p10, p01=p01, alpha=float(alpha),
+                directional_power=min(1.0, power_dir),
+                two_sided_power=min(1.0, power_two),
+                expected_n10=n * p10, expected_n01=n * p01)
+
+
+def min_detectable_p10(n, p01, alpha=0.05, target_power=0.80, *, tol=1e-4):
+    """Minimum candidate-win probability p10 achieving >= target_power directional McNemar power."""
+    _positive_int(n, 'n')
+    p01 = _prob(p01, 'p01')
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not math.isfinite(alpha) or not 0.0 < alpha < 1.0:
+        raise ValueError('alpha must be between zero and one')
+    if isinstance(target_power, bool) or not isinstance(target_power, (int, float)) or not math.isfinite(target_power) or not 0.0 < target_power < 1.0:
+        raise ValueError('target_power must be between zero and one')
+    if isinstance(tol, bool) or not isinstance(tol, (int, float)) or not math.isfinite(tol) or tol <= 0.0:
+        raise ValueError('tol must be positive and finite')
+    hi = 1.0 - p01
+    if hi <= 0.0:
+        return dict(n=n, p01=p01, alpha=float(alpha), target_power=float(target_power),
+                    achievable=False, min_p10=None, min_net_delta=None, achieved_power=0.0)
+    max_pwr = exact_mcnemar_power(n, hi, p01, alpha)['directional_power']
+    if max_pwr < target_power:
+        return dict(n=n, p01=p01, alpha=float(alpha), target_power=float(target_power),
+                    achievable=False, min_p10=None, min_net_delta=None, achieved_power=max_pwr)
+    lo = 0.0
+    while hi - lo > tol:
+        mid = (lo + hi) / 2.0
+        if exact_mcnemar_power(n, mid, p01, alpha)['directional_power'] >= target_power:
+            hi = mid
+        else:
+            lo = mid
+    achieved = exact_mcnemar_power(n, hi, p01, alpha)['directional_power']
+    return dict(n=n, p01=p01, alpha=float(alpha), target_power=float(target_power),
+                achievable=True, min_p10=hi, min_net_delta=hi - p01, achieved_power=achieved)
+
+
 def _payback(delta, saving):
     if delta is None or saving is None:
         return None, 'unknown'

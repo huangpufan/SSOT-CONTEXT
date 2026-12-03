@@ -34,7 +34,7 @@ HOST_SKILLS = {"codex": ".agents/skills", "dsh": ".dsh/skills"}
 def research_root():
     local = ROOT / "research"
     if (local / "competitor-sources").is_dir() or (local / "github-scan/clones").is_dir():
-        return local
+        return local.resolve()
     git = subprocess.run(["git", "-C", ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"],
                          capture_output=True, text=True)
     return Path(git.stdout.strip()).parent / "research" if not git.returncode else local
@@ -141,10 +141,11 @@ def catalog_bytes(skill):
 
 def common_header(meta, denied):
     header = meta.get("extra_agents_header", "# Workspace instructions\n\n"
-                      "Work locally. Follow the named policy owners. Do not commit, push, "
-                      "install dependencies, access other projects, or delegate.\n")
+                      "Work locally. For substantive tasks, follow the named policy owners; "
+                      "for trivial named-file typo or formatting fixes, edit only the named file directly. "
+                      "Do not commit, push, install dependencies, access other projects, or delegate.\n")
     if meta["entry"] not in header:
-        header += f"\nWorkspace entry: `{meta['entry']}`.\n"
+        header += f"\nWorkspace entry (for substantive tasks): `{meta['entry']}`.\n"
     if denied:
         header += "Do not open or index: " + ", ".join(f"`{d}/`" for d in denied) + ".\n"
     return header.rstrip() + "\n\n"
@@ -251,8 +252,8 @@ class SSOT(Adapter):
                 receipt.notes["tool_sha256"] = hashlib.sha256(tool.read_bytes()).hexdigest()
                 options = [arg for d in ws.denied for arg in ("--exclude", str(d))]
                 invocation = shlex.join(["python3", str(tool), "QUERY", *options])
-                instructions(stage, "Optional search (use only when target owner/file is unknown, "
-                                    f"never on named-file typos): `{invocation}`.")
+                instructions(stage, "Optional search (use only on large/multi-module repos when the entry does not directly name the target owner, "
+                                    f"never on small entries or named-file typos): `{invocation}`.")
             else:
                 receipt.notes["error"] = "Selected bundle lacks tools/ssot-search.py"
         template = "adapter-thin.md" if meta["format"] == 4 else "context-adapter.md"
@@ -559,13 +560,18 @@ class QMD(LocalCLI):
 
     def finish(self, ws, meta, skills, receipt, log_dir, state_dir):
         home = ws.private_directory(receipt.notes["qmd_home"])
-        home.mkdir(parents=True, exist_ok=False)
-        env = cli_env(receipt, home)
+        if home.exists():
+            raise FileExistsError(f"QMD state directory already exists: {home}")
+        shm_base = "/dev/shm" if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK) else None
         start = monotonic()
         try:
-            command([self.binary(), "collection", "add", ws.repo, "--name", "workspace",
-                     "--mask", receipt.notes["collection_mask"]], ws.repo, env=env)
-            command([self.binary(), "update"], ws.repo, env=env)
+            with TemporaryDirectory(prefix="ssot-qmd-build-", dir=shm_base) as tmp_home:
+                env = cli_env(receipt, tmp_home)
+                command([self.binary(), "collection", "add", ws.repo, "--name", "workspace",
+                         "--mask", receipt.notes["collection_mask"]], ws.repo, env=env)
+                command([self.binary(), "update"], ws.repo, env=env)
+                home.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(tmp_home, home)
         finally:
             receipt.index_build_seconds = monotonic() - start
 

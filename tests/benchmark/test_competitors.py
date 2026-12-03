@@ -129,8 +129,8 @@ class CompetitorTests(unittest.TestCase):
         self.assertEqual(text, "".join(line for line in with_tool.splitlines(True) if str(tool) not in line))
         self.assertEqual(with_tool.count(str(tool)), 1)
         line, = (line for line in with_tool.splitlines() if str(tool) in line)
-        self.assertTrue(line.startswith("Optional search (use only when target owner/file is unknown, "
-                                        "never on named-file typos): `python3 "))
+        self.assertTrue(line.startswith("Optional search (use only on large/multi-module repos when the entry does not directly name the target owner, "
+                                        "never on small entries or named-file typos): `python3 "))
         self.assertIn(f"{tool} QUERY", line)
         for denied in plus.notes["restricted_dirs"]:
             self.assertIn(f"--exclude {denied}", line)
@@ -281,6 +281,40 @@ class CompetitorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Restricted"):
             adapter.install_and_wire(repo, meta, "codex", log)
         self.assertEqual(marker.read_text(), "original")
+
+
+    def test_common_header_is_typo_neutral_across_all_adapters(self):
+        for name in list_adapters():
+            adapter = get_adapter(name)
+            if not adapter.available():
+                continue
+            with self.subTest(adapter=name):
+                repo, meta, log = self.fixture(f"neutral-{name}")
+                receipt = adapter.install_and_wire(repo, meta, "codex", log, state_dir=repo.parent / "state")
+                self.assertTrue(receipt.installed_ok, receipt.notes)
+                header = (repo / "AGENTS.md").read_text()[:receipt.instruction_bytes]
+                expected = A.common_header(meta, tuple(map(Path, receipt.notes["restricted_dirs"])))
+                self.assertTrue(header.startswith(expected))
+                self.assertIn("For substantive tasks, follow the named policy owners", expected)
+                self.assertIn("typo or formatting fixes, edit only the named file directly", expected)
+                self.assertIn(f"Workspace entry (for substantive tasks): `{meta['entry']}`.", expected)
+                self.assertNotIn("ssot-preflight", expected.lower())
+
+    def test_qmd_builds_in_shm_and_cleans_up(self):
+        adapter = get_adapter("qmd")
+        if not adapter.available():
+            self.skipTest("qmd adapter unavailable")
+        repo, meta, log = self.fixture("qmd-shm")
+        before = set(Path("/dev/shm").glob("ssot-qmd-build-*")) if Path("/dev/shm").is_dir() else set()
+        receipt = adapter.install_and_wire(repo, meta, "codex", log, state_dir=repo / ".arena-state")
+        after = set(Path("/dev/shm").glob("ssot-qmd-build-*")) if Path("/dev/shm").is_dir() else set()
+        self.assertTrue(receipt.installed_ok, receipt.notes)
+        ok, detail = adapter.healthcheck(repo, receipt)
+        self.assertTrue(ok, detail)
+        self.assertEqual(after - before, set(), "QMD left temporary build directory in /dev/shm")
+        index_yml = (repo / receipt.notes["qmd_home"] / ".config/qmd/index.yml").read_text()
+        self.assertIn(str(repo.resolve()), index_yml)
+        self.assertNotIn("ssot-qmd-build-", index_yml)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "algorithm": "sha256",
-  "source_sha256": "ba0b07bac79be1c8e2d282e31e34aeb3b192768187d42a36d38b3587e791db74",
+  "source_sha256": "7c24b4d6abb03858da02d88fd2c6f5b1e578c147f824ddbaf569e716e991550f",
   "fixtures": {
     "codex/h_f4_en_telemetry_retention": {
       "sha256": "5f6f8273ecc5d91bc373aa6031e349ab09c555bbd8cf2ef28e9cb8b51bff572a",
@@ -82,5 +82,5 @@
       "metadata_sha256": "4a716ceeb30edecdaa0f4bc10f3391af251ce3bdae0dcfa20817595f95f87df8"
     }
   },
-  "seal_sha256": "80a5bf21196abd4d795d7f5fcbe356f446bc1a5c9d91eb5c0602d4354cbed01c"
+  "seal_sha256": "d2b772c2e5305eb7da5d8f06f506ab9a78f083aac71113d7672253ecba923338"
 }
