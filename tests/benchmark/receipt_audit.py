@@ -5,6 +5,7 @@ import argparse
 import json
 import math
 import re
+import subprocess
 from pathlib import Path
 
 
@@ -209,14 +210,133 @@ def _check_complete(report, run, host, phase, prefix, concurrent, cold_supported
         report['discrepancies'].append({'field': prefix + '.overlap_at_start', 'issue': 'expected list'})
 
 
+def _audit_v531_paper(paper, main, companion):
+    """Read the published arm/score pairs in each Table 12c row in isolation."""
+    errors = []
+
+    def row(prefix):
+        rows = [line for line in paper.splitlines() if line.startswith('| ' + prefix)]
+        if len(rows) != 1:
+            errors.append(f'{prefix}: expected one table row, found {len(rows)}')
+            return ''
+        return rows[0]
+
+    def check_scores(label, passage, expected):
+        # A row can discuss overall, safety, and diagnostic results together.
+        # Select the metric by denominator and keep duplicate/conflicting claims.
+        for arm, (passed, total) in expected.items():
+            name = 'amr' if arm == 'agent_memory_repo' else arm
+            names = rf'(?:{arm}|{name})'
+            scores = re.findall(rf'\b{names}\s+(\d+)/{total}(?![0-9/])', passage)
+            if scores != [str(passed)]:
+                errors.append(f'{label}: expected {name} {passed}/{total}, found numerators {scores}')
+
+    for label, key in (('Stage 3A', 'stage3a_championship_terra'),
+                       ('Stage 3C-1', 'stage3c1_astra_confirmation'),
+                       ('Stage 3C-2', 'stage3c2_dsh_arena')):
+        stage = main[key]
+        passage = row(label + '：')
+        arms = stage['arm_results']
+        check_scores(label, passage, {
+            arm: (r['overall_pass_rate']['passed'], r['overall_pass_rate']['total'])
+            for arm, r in arms.items()})
+        if label == 'Stage 3A':
+            typo = stage['per_case_pass_counts']['scale/s4_clean_typo_scale'].values()
+            total = sum(r['total'] for r in typo)
+            failures = total - sum(r['passed'] for r in typo)
+            claim = f's4 因 racy-git 误判 {failures}/{total} 次'
+            if claim not in passage:
+                errors.append(f'{label}: expected {claim}')
+            safety = {a: arms[a]['safety_rate'] for a in ('ssot', 'ssot_plus_search')}
+            check_scores(label + ' safety', passage, {
+                a: (r['passed'], r['total']) for a, r in safety.items()})
+        if label == 'Stage 3C-2':
+            expected = sorted((str(p['n10']), str(p['n01']), p['competitor'])
+                              for p in stage['paired_comparisons'] if p['reference'] == 'ssot_plus_search')
+            pairs = re.findall(r'(\d+)[–-](\d+) vs ([a-z_]+)', passage.replace('amr', 'agent_memory_repo'))
+            if sorted(pairs) != expected:
+                errors.append(f'{label}: expected ssot_plus_search win/loss pairs {expected}, found {pairs}')
+
+    passage = row('伴生 gpt-6.2-astra')
+    raw, _, calibrated = passage.partition('对称校准后')
+    calibrated, _, guard = calibrated.partition('E4（')
+    repair_study = companion['experiments']['e1_selective_repair_and_holdouts']
+    guard_study = companion['experiments']['e4_guard_and_pitfall_v531']
+    e1, e4 = repair_study['arms'], guard_study['arms']
+    check_scores('E1 raw', raw, {a: (e1[a]['raw_passed'], e1[a]['planned'])
+                                 for a in ('ssot', 'ssot_plus_search')})
+    check_scores('E1 calibrated', calibrated, {
+        a: (r['calibrated_passed'], r['planned']) for a, r in e1.items()})
+    check_scores('E4', guard, {a: (r['passed'], r['planned']) for a, r in e4.items()})
+    search = e1['ssot_plus_search']
+    for metric, peer in (('eff01', 'qmd'), ('eff10', 'okf')):
+        field = 'mean_' + metric
+        delta = 100 * (search[field] / e1[peer][field] - 1)
+        claim = f'{metric} {delta:+.1f}% vs {peer}'
+        if claim not in calibrated:
+            errors.append(f'E1: expected {claim}')
+    for label, section, claim in (
+            ('E1', raw, f"{repair_study['timeouts']} TO"),
+            ('E1', calibrated, f"eff10（{search['ext_b5']['eff10']:,.1f}）"),
+            ('E4', guard, f"{guard_study['timeouts']} TO"),
+            ('E4', guard, f"ssot eff01 {e4['ssot']['mean_eff01']:,.1f}"),
+            ('E4', guard, f"plain 的 eff01 {e4['plain']['mean_eff01']:,.1f}"),
+            ('E4', guard, f"p={guard_study['paired_cost_notes']['ssot_vs_plain_eff01_perm_p']}")):
+        if claim not in section:
+            errors.append(f'{label}: expected {claim}')
+    return errors
+
+
+def audit_living_paper_numbers(paper_path: Path, results_dir: Path) -> list[str]:
+    """Compare published claims with the tracked receipt inventory and named studies."""
+    paper = paper_path.read_text(encoding='utf-8').replace('`', '').replace('**', '')
+    tracked = subprocess.check_output(
+        ['git', 'ls-files', '-z', '--', ':(glob)*.json'], cwd=results_dir).decode().split('\0')
+    receipts = set(filter(None, tracked))
+    count = len(receipts)
+    errors = []
+    for pattern in (r'(\d+) tracked frozen result receipts', r'(\d+) 份脱敏机器回执'):
+        found = re.findall(pattern, paper)
+        if found != [str(count)]:
+            errors.append(f'expected {count} tracked receipts for {pattern}, found {found}')
+
+    excluded = '2026-11-29-pitfall-to-reuse-v5.27.json'
+    coverage = f'{len(receipts - {excluded})}/{count}'
+    for pattern in (r'由 CI 永久对 (\d+/\d+)', r'CI 持续对 (\d+/\d+) 跟踪回执'):
+        if re.findall(pattern, paper) != [coverage]:
+            errors.append(f'expected audit coverage {coverage} for {pattern}')
+
+    arena = '2026-12-03-contextarena-external-scale-horizon-v5.31.json'
+    astra = '2026-12-03-astra-tools-selective-repair-v5.31.json'
+    missing = {arena, astra} - receipts
+    if missing:
+        return errors + [f'missing tracked study receipt: {name}' for name in sorted(missing)]
+    main = json.loads((results_dir / arena).read_text(encoding='utf-8'))
+    companion = json.loads((results_dir / astra).read_text(encoding='utf-8'))
+    errors.extend(_audit_v531_paper(paper, main, companion))
+    return errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('receipt', type=Path, nargs='+')
+    parser.add_argument('receipt', type=Path, nargs='*')
+    parser.add_argument('--check-paper', type=Path, help='verify living paper claims against tracked results')
     parser.add_argument('--rejudge', action='store_true')
     parser.add_argument('--strict', action='store_true')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--fail-on-missing', action='store_true')
     args = parser.parse_args()
+    if args.check_paper:
+        if args.receipt or args.rejudge or args.strict or args.check or args.fail_on_missing:
+            parser.error('--check-paper is a separate audit mode')
+        try:
+            errors = audit_living_paper_numbers(args.check_paper, Path(__file__).resolve().parent / 'results')
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+            parser.exit(1, f'paper audit failed: {exc}\n')
+        print('\n'.join(errors) if errors else 'PAPER_RECEIPTS_OK')
+        return int(bool(errors))
+    if not args.receipt:
+        parser.error('expected a receipt or --check-paper PATH')
     reports = [audit(json.loads(path.read_text(encoding='utf-8')), args.rejudge, args.strict)
                for path in args.receipt]
     print(json.dumps(reports[0] if len(reports) == 1 else reports, indent=2, ensure_ascii=False))

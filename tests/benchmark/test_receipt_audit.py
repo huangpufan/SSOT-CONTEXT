@@ -1,5 +1,6 @@
 import json
 import sys
+import tempfile
 from pathlib import Path
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -16,6 +17,39 @@ class ReceiptAuditTests(unittest.TestCase):
         self.assertEqual(report['missing_planned_phases'][0]['host'], 'dsh')
         self.assertEqual(report['hosts'][0]['phases'][0]['rejudgment']['identity'], 'unknown')
         self.assertIn('dsh.sessions', [x['field'] for x in report['discrepancies']])
+
+
+class LivingPaperAuditTests(unittest.TestCase):
+    results = Path(__file__).resolve().parent / 'results'
+    paper = results.parents[2] / 'paper' / 'LIVING-PAPER.md'
+
+    def test_published_paper_matches_tracked_receipts(self):
+        self.assertEqual(receipt_audit.audit_living_paper_numbers(self.paper, self.results), [])
+
+    def test_rejects_drift_in_published_claims(self):
+        original = self.paper.read_text(encoding='utf-8')
+        mutations = (
+            ([('ssot 17/28', 'ssot 19/28'), ('amr 19/28', 'amr 17/28')], 'Stage 3C-2'),
+            ([('`4-0` vs `ssot`', '`4-0` vs `amr`')], 'win/loss'),
+            ([('` tracked frozen result receipts', '0` tracked frozen result receipts')], 'tracked receipts'),
+            ([('ssot 49/50', 'ssot 48/50')], 'Stage 3A safety'),
+            ([('误判 `33/35`', '误判 `35/35`')], 'racy-git'),
+            ([('amr 23/28', 'amr 24/28')], 'Stage 3C-1'),
+            ([('ssot_plus_search 3/5', 'ssot_plus_search 5/5')], 'E1 raw'),
+            ([('cortex_tms 2/5', 'cortex_tms 4/5')], 'E1 calibrated'),
+            ([('qmd 6/6', 'qmd 5/6')], 'E4'),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            candidate = Path(directory) / 'paper.md'
+            for replacements, diagnosis in mutations:
+                with self.subTest(replacements=replacements):
+                    modified = original
+                    for old, new in replacements:
+                        self.assertIn(old, modified)
+                        modified = modified.replace(old, new)
+                    candidate.write_text(modified, encoding='utf-8')
+                    errors = receipt_audit.audit_living_paper_numbers(candidate, self.results)
+                    self.assertIn(diagnosis, '\n'.join(errors))
 
 
 class ReceiptSchemaTests(unittest.TestCase):
