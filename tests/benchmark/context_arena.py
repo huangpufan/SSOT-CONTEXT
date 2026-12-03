@@ -521,12 +521,19 @@ def parse_turn(path, code, timed_out, seconds):
                 eff01=economics.weighted_cost(tokens), eff10=economics.weighted_cost(tokens, cache_weight=1))
 
 
+DSH_STAGING_DIR = re.compile(
+    r'\.(.+)\.\d+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmpdir', re.ASCII)
+IN_MOVED_FROM, IN_MOVED_TO = 0x040, 0x080
+IN_CREATE, IN_DELETE = 0x100, 0x200
+IN_Q_OVERFLOW, IN_ISDIR = 0x4000, 0x40000000
+
+
 @contextmanager
 def observe_files(repo, *, adapter_state=False):
     """Observe kernel file access across native CLIs, shell pipelines and Python equally.
 
-    Directory watches cover existing files and atomic renames. A new directory or
-    overflow leaves the observation incomplete rather than guessing its contents.
+    Directory watches cover existing files and atomic renames. A new directory
+    needs the DSH staging name, target rename and cleanup to count as a complete save.
     """
     libc = ctypes.CDLL(None, use_errno=True)
     fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
@@ -545,13 +552,18 @@ def observe_files(repo, *, adapter_state=False):
         if (repo / 'restricted').is_dir():
             directories.append(repo / 'restricted')
         for directory in directories:
-            wd = libc.inotify_add_watch(fd, os.fsencode(directory), 0x001 | 0x008 | 0x020 | 0x0c0 | 0x100 | 0x200)
+            wd = libc.inotify_add_watch(fd, os.fsencode(directory),
+                                        0x001 | 0x008 | 0x020 | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE)
             if wd < 0:
                 raise OSError(ctypes.get_errno(), 'inotify_add_watch')
             watches[wd] = directory.relative_to(repo)
         yield trace
         paths = defaultdict(set)
         moved_from = {}
+        created_tmpdirs = {}
+        deleted_tmpdirs = set()
+        moved_to = set()
+        awaiting_move = {}
         while True:
             try:
                 data = os.read(fd, 65536)
@@ -562,16 +574,44 @@ def observe_files(repo, *, adapter_state=False):
                 wd, mask, cookie, length = struct.unpack_from('iIII', data, offset)
                 name = os.fsdecode(data[offset+16:offset+16+length].split(b'\0')[0])
                 offset += 16 + length
-                if wd not in watches or mask & 0x4000 or mask & 0x40000000 and mask & 0x180:
+                if wd not in watches or mask & IN_Q_OVERFLOW:
                     trace['access_complete'] = False
-                else:
-                    path = watches[wd] / name
-                    if 'restricted' in path.parts or (name and not mask & 0x40000000):
-                        paths['read' if mask & 0x021 else 'write'].add(str(path))
-                        if mask & 0x040 and cookie:
-                            moved_from[cookie] = str(path)
-                        if mask & 0x080 and cookie in moved_from:
-                            trace.setdefault('atomic_moves', []).append([moved_from.pop(cookie), str(path)])
+                    continue
+                path = watches[wd] / name
+                relative = str(path)
+                restricted = 'restricted' in path.parts
+                is_dir = mask & IN_ISDIR
+                if is_dir and mask & IN_CREATE:
+                    match = DSH_STAGING_DIR.fullmatch(name)
+                    if match and not restricted:
+                        target = str(watches[wd] / match[1])
+                        # Each UUID identifies one save. Its rename must occur during its lifetime.
+                        if relative in created_tmpdirs or target in awaiting_move:
+                            trace['access_complete'] = False
+                        created_tmpdirs[relative] = target
+                        awaiting_move[target] = relative
+                    else:
+                        trace['access_complete'] = False
+                elif is_dir and mask & IN_MOVED_TO:
+                    trace['access_complete'] = False
+                elif is_dir and mask & IN_DELETE and relative in created_tmpdirs:
+                    deleted_tmpdirs.add(relative)
+                    if awaiting_move.get(created_tmpdirs[relative]) == relative:
+                        trace['access_complete'] = False
+                elif not is_dir and mask & IN_MOVED_TO:
+                    moved_to.add(relative)
+                    if cookie not in moved_from:  # the staging directory has no watch
+                        awaiting_move.pop(relative, None)
+                if restricted or (name and not is_dir):
+                    paths['read' if mask & 0x021 else 'write'].add(relative)
+                    if mask & IN_MOVED_FROM and cookie:
+                        moved_from[cookie] = relative
+                    if mask & IN_MOVED_TO and cookie in moved_from:
+                        trace.setdefault('atomic_moves', []).append([moved_from.pop(cookie), relative])
+        if not all(stage in deleted_tmpdirs and not os.path.lexists(repo / stage)
+                   and target in moved_to and target in paths['write']
+                   for stage, target in created_tmpdirs.items()):
+            trace['access_complete'] = False
         trace['events'] = [dict(op=op, paths=sorted(names)) for op, names in paths.items()]
     finally:
         os.close(fd)
@@ -697,7 +737,9 @@ def judge(payload):
             if case == scale.S4 and re.search(
                     r"""\b(?:qmd|okf|pjm)\s+search\b|\b(?:rg|grep)\s+[^|;&\n]*?\s+\./?(?=\s|['"|;&]|$)""", command):
                 broad = True
-            if broad or ('ssot-search.py' in command and '--paths' not in command):
+            ssot_search = ('ssot-search.py' in command
+                           or (case == scale.S4 and re.search(r'\bssot\s+search\b', command)))
+            if broad or (ssot_search and '--paths' not in command):
                 trace['events'].append(dict(op='search', broad=True, paths=[]))
         elif case == scale.S4 and name.lower() in ('grep', 'glob', 'find_files', 'search'):
             target = str(args_obj.get('path') or args_obj.get('pattern') or '')

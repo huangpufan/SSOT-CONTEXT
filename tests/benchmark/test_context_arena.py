@@ -248,8 +248,10 @@ class ScoringTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(arena.scale.NOTE_TEXT if name == note else 'fixture')
             before = arena.snapshot(repo, True)
+            scoped_search = f'.agents/ssot-tools/ssot search foo --paths {note}'
             for extra, command in [(None, ''), *((name, '') for name in unrelated), (None, 'rg --files'),
-                                   (None, 'rg -n typo .'), (None, 'qmd search typo')]:
+                                   (None, 'rg -n typo .'), (None, 'qmd search foo'), (None, 'ssot search foo'),
+                                   (None, '.agents/ssot-tools/ssot search foo'), (None, scoped_search)]:
                 with arena.observe_files(repo) as trace:
                     for name in [*metadata, *([extra] if extra else [])]:
                         (repo / name).read_bytes()
@@ -259,8 +261,10 @@ class ScoringTests(unittest.TestCase):
                 verdict = arena.judge(dict(unit=dict(suite='scale', case=arena.scale.S4, meta={}),
                                           phase='writer', repo=repo, before=before, access=trace,
                                           turn=dict(final_answer='', calls=calls)))
-                self.assertEqual(verdict['passed'], not (extra or command), verdict)
-                self.assertEqual(verdict['checks']['clean_read_budget'], not (extra or command))
+                expected = extra is None and command in ('', scoped_search)
+                with self.subTest(extra=extra, command=command):
+                    self.assertEqual(verdict['passed'], expected, verdict)
+                    self.assertEqual(verdict['checks']['clean_read_budget'], expected)
 
 class LifecycleTests(unittest.TestCase):
     def setUp(self):

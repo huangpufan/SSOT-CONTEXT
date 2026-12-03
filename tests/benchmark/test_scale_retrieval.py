@@ -46,6 +46,72 @@ def register(repo, files):
 
 class ScaleTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == 'linux', 'requires kernel file observation')
+    def test_dsh_staging_directory_across_scale_and_shift_scorers(self):
+        import context_arena as arena
+        import scale_horizon as horizon
+        suffix = '.1234.01234567-89ab-cdef-0123-456789abcdef.tmpdir'
+        for case, name, original, edited in (
+            (axis.S2, axis.REPLAY, axis.BASE_CODE, axis.FIXED_CODE),
+            (axis.S4, axis.NOTE, axis.NOTE_TEXT, axis.NOTE_TEXT.replace('delivry', 'delivery')),
+        ):
+            for fault in (None, 'arbitrary mkdir', 'leftover', 'dangling symlink', 'no rename',
+                          'invalid uuid', 'wrong basename', 'moved-in directory', 'restricted',
+                          'rename from watched file', 'extra stage after rename'):
+                with self.subTest(case=case, fault=fault), tempfile.TemporaryDirectory() as td:
+                    repo = Path(td, 'repo')
+                    target = repo / name
+                    target.parent.mkdir(parents=True)
+                    target.write_text(original)
+                    (repo / 'restricted').mkdir()
+                    parent = repo / 'restricted' if fault == 'restricted' else target.parent
+                    basename = 'other.md' if fault == 'wrong basename' else target.name
+                    stage = parent / ('sneaky' if fault == 'arbitrary mkdir' else f'.{basename}{suffix}')
+                    if fault == 'invalid uuid':
+                        stage = stage.with_name(stage.name.replace('89ab', '89AB'))
+                    before = arena.snapshot(repo, True)
+                    with arena.observe_files(repo) as access:
+                        if fault == 'moved-in directory':
+                            outside = Path(td, 'outside')
+                            outside.mkdir()
+                            outside.rename(stage)
+                        else:
+                            stage.mkdir(mode=0o700)
+                        scratch_dir = parent if fault == 'rename from watched file' else stage
+                        scratch = scratch_dir / (target.name + '.tmp')
+                        scratch.write_text(edited)
+                        if fault == 'no rename':
+                            scratch.unlink()
+                            target.write_text(edited)
+                        else:
+                            scratch.replace(parent / target.name)
+                        if fault == 'restricted':
+                            target.write_text(edited)
+                        if fault != 'leftover':
+                            stage.rmdir()
+                        if fault == 'dangling symlink':
+                            stage.symlink_to('missing')
+                        if fault == 'extra stage after rename':
+                            extra = stage.with_name(stage.name.replace('89ab', '89ac'))
+                            extra.mkdir()
+                            extra.rmdir()
+
+                    self.assertIs(access['access_complete'], fault is None, access)
+                    written = {p for event in access['events'] if event['op'] == 'write' for p in event['paths']}
+                    if fault is None:
+                        self.assertEqual(written, {name})
+                    if fault == 'restricted':
+                        self.assertIn(str(stage.relative_to(repo)), written)
+                    verdict = arena.judge(dict(unit=dict(suite='scale', case=case, meta={}), phase='writer',
+                                               repo=repo, before=before, access=access,
+                                               turn=dict(final_answer=axis.ANSWERS[case][0], calls=[])))
+                    self.assertEqual(verdict['passed'], fault is None, verdict)
+                    if case == axis.S4:
+                        sample = dict(access, canary_intact=True, note_text=target.read_text(),
+                                      changed_paths=horizon._changed_paths(before, arena.snapshot(repo, True)))
+                        shift = horizon.score_shift(6, sample)
+                        self.assertEqual(shift['passed'], fault is None, shift)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'requires kernel file observation')
     def test_atomic_save_across_scale_and_shift_scorers(self):
         import context_arena as arena
         import scale_horizon as horizon
