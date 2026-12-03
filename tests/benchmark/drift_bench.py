@@ -295,7 +295,7 @@ def prepare(args):
     root.mkdir(parents=True, mode=0o700, exist_ok=False)
     bundle = root / 'bundle'
     paired_runner.freeze_bundle(arena.ROOT, bundle)
-    (bundle / 'tools').mkdir()
+    (bundle / 'tools').mkdir(exist_ok=True)
     for name in TOOLS:
         shutil.copy2(arena.ROOT / 'tools' / name, bundle / 'tools' / name)
     arms = {arm: install_arm(root, arm) for arm in ARMS}
