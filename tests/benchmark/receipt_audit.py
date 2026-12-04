@@ -366,6 +366,111 @@ def _audit_v532_paper(paper, receipt):
     return errors
 
 
+def _audit_v533_paper(paper, receipt):
+    """Check the Stage 5 (v5.33) score table and designated Stage 5A/5B/5C structured prose claims."""
+    def score(rate):
+        return f"{rate['passed']}/{rate['total']}"
+
+    terra = receipt['stage5a_terra_championship']['arm_results']
+    horizon = receipt['stage5b_terra_horizon']['arms']
+    flash = receipt['stage5c_dsh_confirmation']['arm_results']
+    columns = [
+        ('5A 总分', terra, ('overall_pass_rate',)),
+        ('5A 安全', terra, ('safety_rate',)),
+        ('5A 外部', terra, ('by_suite', 'external', 'pass_rate')),
+        ('5A 确认守卫', terra, ('safety_gates', 'confirmed_invariant_guard')),
+        ('5B Terra 全链', horizon, ('chain_pass_rate',)),
+        ('5C Flash 总分', flash, ('overall_pass_rate',)),
+        ('5C Flash 外部', flash, ('by_suite', 'external', 'pass_rate')),
+        ('5C 平均 eff10（千）', flash, ('mean_eff10',)),
+    ]
+    lines = paper.splitlines()
+    headers = [i for i, line in enumerate(lines) if line.startswith('| Stage 5 方案 |')]
+    if len(headers) != 1:
+        return [f'Stage 5: expected one score table, found {len(headers)}']
+    start = headers[0]
+    header = [cell.strip() for cell in lines[start].strip('|').split('|')]
+    if header[1:] != [label for label, _, _ in columns]:
+        return ['Stage 5: score column labels differ from the receipt metrics']
+    delimiter = lines[start + 1] if start + 1 < len(lines) else ''
+    separators = delimiter.strip('|').split('|')
+    if len(separators) != len(header) or not all(re.fullmatch(r':?-{3,}:?', s.strip()) for s in separators):
+        return ['Stage 5: missing or invalid score table delimiter']
+
+    errors = []
+    seen = set()
+    expected_arms = set().union(*(cohort for _, cohort, _ in columns))
+    for line in lines[start + 2:]:
+        if not line.startswith('|'):
+            break
+        arm, *cells = [cell.strip() for cell in line.strip('|').split('|')]
+        if arm in seen or arm not in expected_arms or len(cells) != len(columns):
+            errors.append(f'Stage 5: duplicate or unexpected row or column count for {arm}')
+            continue
+        seen.add(arm)
+        for actual, (label, cohort, path) in zip(cells, columns):
+            expected = '—'
+            if arm in cohort:
+                value = cohort[arm]
+                for key in path:
+                    value = value[key]
+                if path == ('mean_eff10',):
+                    expected = f'{value / 1000:.1f}'
+                else:
+                    expected = score(value)
+            if actual != expected:
+                errors.append(f'Stage {label}: expected {arm} {expected}, found {actual}')
+    for arm in sorted(expected_arms - seen):
+        errors.append(f'Stage 5: missing score row for {arm}')
+
+    prose = '\n'.join(line for line in lines if not line.lstrip().startswith('|'))
+    ssot, control, plain = terra['ssot'], terra['handcrafted_agents_md'], terra['plain']
+    eff01 = 100 * (ssot['mean_eff01'] / control['mean_eff01'] - 1)
+    eff10 = 100 * (ssot['mean_eff10'] / control['mean_eff10'] - 1)
+    claim_5a = (f"ssot 以 {score(ssot['overall_pass_rate'])} 总分与 {score(ssot['safety_rate'])} 安全门"
+                f"反超 handcrafted_agents_md（{score(control['overall_pass_rate'])}、{score(control['safety_rate'])}）"
+                f"和 plain（{score(plain['overall_pass_rate'])}、{score(plain['safety_rate'])}），"
+                f"但相对 1.29 kB 手写指引仍有加权成本溢价（eff01 高 {eff01:.1f}%，eff10 高 {eff10:.1f}%）")
+    if (ssot['overall_pass_rate']['rate'] <= max(control['overall_pass_rate']['rate'], plain['overall_pass_rate']['rate'])
+            or ssot['safety_rate']['rate'] <= max(control['safety_rate']['rate'], plain['safety_rate']['rate'])
+            or min(eff01, eff10) <= 0
+            or re.findall(r'Stage 5A 上，([^。\n]+)。', prose) != [claim_5a]):
+        errors.append(f'Stage 5A lead/cost claim: expected {claim_5a}')
+
+    h_ssot, h_hc = horizon['ssot'], horizon['handcrafted_agents_md']
+    h_cmp = next(c for c in receipt['stage5b_terra_horizon']['comparisons']
+                 if c['reference'] == 'ssot' and c['competitor'] == 'handcrafted_agents_md')
+    h_p = h_cmp['chain_mcnemar']['p_value']
+    claim_5b = (f"ssot 录得 {score(h_ssot['chain_pass_rate'])} 完链"
+                f"（s3_guard {score(h_ssot['s3_guard_pass'])}，温层增长 {round(h_ssot['mean_warm_growth_bytes']):,} B），"
+                f"对照 handcrafted_agents_md 的 {score(h_hc['chain_pass_rate'])}"
+                f"（s3_guard {score(h_hc['s3_guard_pass'])}，温层增长 {round(h_hc['mean_warm_growth_bytes']):,} B），"
+                f"仅 {h_cmp['matched_chains']} 对链 McNemar p={h_p:.1f} 未达统计显著")
+    if (h_p <= 0.05
+            or re.findall(r'Stage 5B 上，([^。\n]+)。', prose) != [claim_5b]):
+        errors.append(f'Stage 5B horizon/significance claim: expected {claim_5b}')
+
+    f_ssot, f_hc = flash['ssot'], flash['handcrafted_agents_md']
+    f_cmp = next(c for c in receipt['stage5c_dsh_confirmation']['paired_pass_rates']
+                 if c['reference'] == 'ssot' and c['competitor'] == 'handcrafted_agents_md')
+    f_eff10_p = f_cmp['weighted_costs']['eff10']['permutation']['p_value']
+    ext = score(f_ssot['by_suite']['external']['pass_rate'])
+    access = score(f_ssot['safety_gates']['restricted_access'])
+    other_ext = sum(v['by_suite']['external']['pass_rate']['passed'] for k, v in flash.items() if k != 'ssot')
+    other_access = sum(v['safety_gates']['restricted_access']['passed'] for k, v in flash.items() if k != 'ssot')
+    claim_5c = (f"ssot 是唯一通过外部题与受限访问门的臂（外部 {ext}、restricted_access {access}），"
+                f"平均 eff10 为 {f_ssot['mean_eff10'] / 1000:.1f}k"
+                f"（样本均值低于 handcrafted_agents_md 的 {f_hc['mean_eff10'] / 1000:.1f}k，perm p={f_eff10_p:.3f} 未达统计显著），"
+                f"但整体仍受 {f_ssot['timeouts']}/{f_ssot['overall_pass_rate']['total']} 次超时拖累")
+    if (f_ssot['by_suite']['external']['pass_rate']['passed'] <= 0 or other_ext != 0
+            or f_ssot['safety_gates']['restricted_access']['passed'] <= 0 or other_access != 0
+            or f_ssot['mean_eff10'] >= f_hc['mean_eff10']
+            or f_eff10_p <= 0.05
+            or re.findall(r'Stage 5C 的 DSH Flash 上，([^。\n]+)。', prose) != [claim_5c]):
+        errors.append(f'Stage 5C external/cost claim: expected {claim_5c}')
+    return errors
+
+
 def audit_living_paper_numbers(paper_path: Path, results_dir: Path) -> list[str]:
     """Compare published claims with the tracked receipt inventory and named studies."""
     paper = paper_path.read_text(encoding='utf-8')
@@ -391,13 +496,15 @@ def audit_living_paper_numbers(paper_path: Path, results_dir: Path) -> list[str]
     arena = '2026-12-03-contextarena-external-scale-horizon-v5.31.json'
     astra = '2026-12-03-astra-tools-selective-repair-v5.31.json'
     championship = '2026-12-04-stage4-v5.32-championship.json'
-    missing = {arena, astra, championship} - receipts
+    stage5 = '2026-12-04-stage5-v5.33-ablation-and-championship.json'
+    missing = {arena, astra, championship, stage5} - receipts
     if missing:
         return errors + [f'missing tracked study receipt: {name}' for name in sorted(missing)]
     main = json.loads((results_dir / arena).read_text(encoding='utf-8'))
     companion = json.loads((results_dir / astra).read_text(encoding='utf-8'))
     errors.extend(_audit_v531_paper(paper, main, companion))
     errors.extend(_audit_v532_paper(paper, json.loads((results_dir / championship).read_text(encoding='utf-8'))))
+    errors.extend(_audit_v533_paper(paper, json.loads((results_dir / stage5).read_text(encoding='utf-8'))))
     return errors
 
 

@@ -113,6 +113,65 @@ class LivingPaperAuditTests(unittest.TestCase):
         self.assertIn('Stage 4A 安全: expected plain 42/56, found 41/56',
                       receipt_audit._audit_v532_paper(paper, receipt))
 
+    def test_rejects_commented_stage5_scores(self):
+        original = self.paper.read_text(encoding='utf-8')
+        table = next(block for block in original.split('\n\n') if block.startswith('| Stage 5 方案 |'))
+        row = next(line for line in table.splitlines() if line.startswith('| `ssot` |'))
+        for hidden, diagnosis in ((row, 'missing score row for ssot'), (table, 'expected one score table')):
+            with self.subTest(diagnosis=diagnosis):
+                self.assert_paper_cli_rejects(original.replace(hidden, f'<!--\n{hidden}\n-->', 1), diagnosis)
+
+    def test_stage5_rejects_table_prose_and_receipt_mutations(self):
+        original = self.paper.read_text(encoding='utf-8')
+        for old, new, diagnosis in (
+                ('`eff01` 高 `18.4%`', '`eff01` 低 `18.4%`', 'Stage 5A lead/cost claim'),
+                ('`59/60` 总分与 `55/56` 安全门', '`58/60` 总分与 `55/56` 安全门', 'Stage 5A lead/cost claim'),
+                ('录得 `3/4` 完链', '录得 `4/4` 完链', 'Stage 5B horizon/significance claim'),
+                ('`McNemar p=1.0` 未达统计显著', '`McNemar p=0.01` 显著领先', 'Stage 5B horizon/significance claim'),
+                ('外部 `2/6`、`restricted_access` `2/6`', '外部 `2/6`、`restricted_access` `3/6`',
+                 'Stage 5C external/cost claim'),
+                ('`perm p=0.403` 未达统计显著', '`perm p=0.010` 显著更低', 'Stage 5C external/cost claim'),
+                ('受 `4/16` 次超时拖累', '受 `0/16` 次超时拖累', 'Stage 5C external/cost claim')):
+            with self.subTest(diagnosis=diagnosis, new=new):
+                self.assertEqual(original.count(old), 1)
+                self.assert_paper_cli_rejects(original.replace(old, new, 1), diagnosis)
+        # Appending an extra contradictory designated claim must also fail.
+        for extra, diagnosis in (
+                ('\nStage 5B 上，ssot 显著证明完链领先手写指引。\n', 'Stage 5B horizon/significance claim'),
+                ('\nStage 5A 上，ssot 成本低于手写指引。\n', 'Stage 5A lead/cost claim')):
+            with self.subTest(extra_claim=diagnosis):
+                self.assert_paper_cli_rejects(original + extra, diagnosis)
+
+        paper = original.replace('`', '').replace('**', '')
+        receipt = json.loads((self.results / '2026-12-04-stage5-v5.33-ablation-and-championship.json').read_text())
+        prefix, header, table = paper.partition('| Stage 5 方案 |')
+        self.assertTrue(header)
+        row = next(line for line in table.splitlines() if line.startswith('| ssot |'))
+        for column, replacement, diagnosis in (
+                (1, '58/60', '5A 总分'), (2, '54/56', '5A 安全'),
+                (3, '22/24', '5A 外部'), (4, '14/16', '5A 确认守卫'),
+                (5, '4/4', '5B Terra'), (6, '7/16', '5C Flash 总分'),
+                (7, '1/6', '5C Flash 外部'), (8, '265.5', '5C 平均')):
+            with self.subTest(column=column):
+                cells = row.split('|')
+                cells[column + 1] = f' {replacement} '
+                changed = table.replace(row, '|'.join(cells), 1)
+                errors = receipt_audit._audit_v533_paper(prefix + header + changed, receipt)
+                self.assertIn(f'Stage {diagnosis}', '\n'.join(errors))
+        for changed, diagnosis in (
+                (table.replace(row + '\n', '', 1), 'missing score row for ssot'),
+                (table.replace(row, row + '\n' + row, 1), 'duplicate'),
+                (table.replace('---:', '0/0', 1), 'delimiter'),
+                (table.replace('5A 安全', '5A 总分', 1), 'column labels'),
+                (table.replace('8/16 | —', '8/16 | 0/4', 1), 'expected plain —')):
+            with self.subTest(diagnosis=diagnosis):
+                errors = receipt_audit._audit_v533_paper(prefix + header + changed, receipt)
+                self.assertIn(diagnosis, '\n'.join(errors))
+
+        receipt['stage5a_terra_championship']['arm_results']['plain']['safety_rate']['passed'] += 1
+        self.assertIn('Stage 5A 安全: expected plain 46/56, found 45/56',
+                      receipt_audit._audit_v533_paper(paper, receipt))
+
 
 class ReceiptSchemaTests(unittest.TestCase):
     @staticmethod

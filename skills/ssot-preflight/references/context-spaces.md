@@ -32,7 +32,7 @@ Original sources, maintained knowledge/records, this task's working context and 
 
 Apply shared format-4 evidence/protection/refresh/retention/writing/closeout rules to `ENTRY` and authorized owners. Git/development paths are optional; space deltas follow.
 
-**Preflight.** Apply [preflight §2–§4](../SKILL.md#2-read-what-this-task-needs) to `ENTRY`: relevant owners/constraints/questions, refresh, bounded routes, evidence and protections. Read cross-cutting register rows plus matching [topic shards](memory-model.md#5-invariants); skip cold targets unless tracing reasons, evidence or conflicts. Read-only turns without durable findings/wrong statements skip closeout; severe truncation/startup-log bloat permits a one-line Doctor note. Resume saved work through [task continuation](task-continuation.md).
+**Preflight.** Apply [preflight](../SKILL.md#routine-core) to `ENTRY`: relevant owners/constraints/questions, refresh, bounded routes, evidence and protections. Read cross-cutting register rows plus matching [topic shards](memory-model.md#5-invariants); skip cold targets unless tracing reasons, evidence or conflicts. Read-only turns without durable findings/wrong statements skip closeout; severe truncation/startup-log bloat permits a one-line Doctor note. Resume saved work through [task continuation](task-continuation.md).
 
 **Setup progress.** Inspect only the entry’s progress link/agreed checkpoint; absent either, report “no setup record identified for this entry”. Before continuation edits, obtain missing scope/record and match entry/scope (prior agreement suffices for older unnamed records). Preserve disputed files and ask which governs; continue independent work. Resume saved owners and keep pending units/next action in that record.
 

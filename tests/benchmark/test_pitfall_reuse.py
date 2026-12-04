@@ -120,6 +120,14 @@ class PitfallReuseBenchmarkTests(unittest.TestCase):
         self.assertIn("sibling operational playbooks/runbooks", dc)
         self.assertIn("scrub rejected defaults in place", dc)
 
+    def test_pr_preflight_and_closeout_require_capture_before_dependent_work(self) -> None:
+        """Permanent regression guard preventing deduplication from dropping capture-before-dependent-work timing."""
+        pf = (REPO_ROOT / "skills/ssot-preflight/SKILL.md").read_text(encoding="utf-8")
+        co = (REPO_ROOT / "skills/ssot-closeout/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("before dependent work", pf)
+        self.assertIn("before dependent work", co)
+        self.assertIn("discussion-only", co)
+
 
 
 
