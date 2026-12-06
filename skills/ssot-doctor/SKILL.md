@@ -18,14 +18,14 @@ The scope includes named supplied decision sources (conversation excerpts, accep
 
 ## 2. Run the mechanical check
 
-Use [selected checks](../ssot-preflight/references/source-retention.md#selected-mechanical-checks) before any restricted/uncertain read, including the first invocation. Otherwise run `python3 <this skill's directory>/assets/scripts/ssot-check.py SSOT` from the repository root.
+Use [selected checks](../ssot-preflight/references/source-retention.md#selected-mechanical-checks) before any restricted/uncertain read, including the first invocation. Otherwise run `python3 <this skill's directory>/assets/scripts/ssot-check.py SSOT` from the repository root; for nested monorepos or multi-space workspaces, run `ssot layers --check` (or `ssot check --recursive`) via `ssot-tools/ssot` to inspect parent links, unrouted children, duplicate chain IDs, and every active layer.
 
 - Report errors, warnings and non-blocking `INFO`, including `compaction candidates`, managed-block drift (`--check-block` / `--sync-block`) and [sharding](../ssot-preflight/references/memory-model.md#5-invariants). Do not edit instruction files unasked.
 - Exit 3 means incomplete coverage or crash; retain findings. Report out-of-scope errors separately while continuing scoped review. The checker proves neither truth nor readability.
 
 ## 3. Review the scope
 
-**Bounded review (stop rule).** For a standard scoped review (no catch-up, restricted source, or Format 5): run `ssot-check.py`, read only the scoped entry, linked owners, hidden repo-local `.*/skills/`, and domain evidence to check truth, contradictions, invariants, unwanted content, and any checker `compaction candidates`. Once those scoped reads and the checker finish, write `## 6. Report` immediately and **stop**—do not run `--help`/AST/checksum probes, grep installed skill bundles, or open templates, `ssot-check.py` source, or untriggered references (`memory-model.md`, `structural-review.md`, `context-tiering.md`, `memory-layout.md`, `writing-memory.md`, `source-*`, `mining.md`).
+**Bounded review (stop rule).** For a standard scoped review (no catch-up, restricted source, or Format 5): run `ssot-check.py`, read only the scoped entry, linked owners, hidden repo-local `.*/skills/`, and domain evidence to check truth, contradictions, invariants, unwanted content, and any checker `compaction candidates`. Once those scoped reads and the checker finish, write `## 6. Report` immediately and **stop**—do not run `--help`/AST/checksum probes, grep installed skill bundles, or open templates, `ssot-check.py` source, or untriggered references (`memory-model.md`, `structural-review.md`, `context-tiering.md`, `memory-layout.md`, `nested-spaces.md`, `writing-memory.md`, `source-*`, `mining.md`).
 
 For lifecycle/ownership/evidence gaps, use relevant [structural review](references/structural-review.md) methods and existing review roles.
 

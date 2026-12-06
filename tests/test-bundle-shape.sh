@@ -1096,6 +1096,7 @@ COLD_RUNTIME_FILES=(
   "$SKILLS/ssot-doctor/references/structural-review.md"
   "$SKILLS/ssot-preflight/references/context-spaces.md"
   "$SKILLS/ssot-preflight/references/context-tiering.md"
+  "$SKILLS/ssot-preflight/references/nested-spaces.md"
   "$SKILLS/ssot-preflight/references/source-retention.md"
 )
 if diff <(printf '%s\n' "${RUNTIME_FILES[@]}" | sort) <(printf '%s\n' "${HOT_RUNTIME_FILES[@]}" "${COLD_RUNTIME_FILES[@]}" | sort) >/dev/null; then

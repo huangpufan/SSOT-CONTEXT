@@ -25,6 +25,8 @@ resolve_script_dir() {
 SCRIPT_DIR="$(resolve_script_dir 2>/dev/null || true)"
 ORIG_PWD="$(pwd -P 2>/dev/null || pwd)"
 
+EXPLICIT_SSOT_DIR=0
+[[ -z "${SSOT_DIR:-}" ]] || EXPLICIT_SSOT_DIR=1
 SSOT_TARGET="${SSOT_DIR:-SSOT}"
 while [[ "$SSOT_TARGET" != "/" && "$SSOT_TARGET" == */ ]]; do
   SSOT_TARGET="${SSOT_TARGET%/}"
@@ -172,7 +174,7 @@ if [[ "$has_head" -eq 1 ]] && git cat-file -e "HEAD:$SSOT_TARGET" 2>/dev/null; t
   head_has_target=1
 fi
 
-if [[ ! -e "$SSOT_TARGET" && "$head_has_target" -eq 0 ]]; then
+if [[ "$EXPLICIT_SSOT_DIR" -eq 1 && ! -e "$SSOT_TARGET" && "$head_has_target" -eq 0 ]]; then
   if ! git ls-files --cached --error-unmatch -- "$SSOT_TARGET" >/dev/null 2>&1; then
     exit 0
   fi
@@ -196,12 +198,15 @@ fi
 
 # Inspect staged changes: trigger on SSOT/ paths, any .md file, or any delete/rename/typechange.
 # git diff --cached works on both normal commits and unborn HEAD (initial commit).
+declare -a STAGED_PATHS=()
 while IFS= read -r -d '' status; do
   IFS= read -r -d '' path1 || break
   path2=""
   if [[ "$status" == R* || "$status" == C* ]]; then
     IFS= read -r -d '' path2 || break
   fi
+  [[ -z "$path1" ]] || STAGED_PATHS+=("$path1")
+  [[ -z "$path2" ]] || STAGED_PATHS+=("$path2")
   if [[ "$status" == D* || "$status" == R* ]]; then
     should_check=1
     if [[ -n "$path1" && ( -e "$path1" || -L "$path1" ) ]]; then
@@ -213,7 +218,7 @@ while IFS= read -r -d '' status; do
   if [[ "$should_check" -eq 0 ]]; then
     for p in "$path1" "$path2"; do
       [[ -n "$p" ]] || continue
-      if [[ "$SSOT_TARGET" == "." || "$p" == "$SSOT_TARGET" || "$p" == "$SSOT_TARGET/"* || "$p" == *.[mM][dD] || "$p" == *.[mM][dD][cC] || "$p" == ".cursorrules" || "$p" == ".windsurfrules" ]]; then
+      if [[ "$SSOT_TARGET" == "." || "$p" == "$SSOT_TARGET" || "$p" == "$SSOT_TARGET/"* || "$p" == */SSOT || "$p" == */SSOT/* || "$p" == *.[mM][dD] || "$p" == *.[mM][dD][cC] || "$p" == ".cursorrules" || "$p" == ".windsurfrules" ]]; then
         should_check=1
         break
       fi
@@ -222,6 +227,59 @@ while IFS= read -r -d '' status; do
 done < "$DIFF_FILE"
 
 [[ "$should_check" -eq 1 ]] || exit 0
+
+declare -a TARGETS=()
+declare -A TARGET_HEAD=()
+if [[ "$EXPLICIT_SSOT_DIR" -eq 1 ]]; then
+  TARGETS=("$SSOT_TARGET")
+  TARGET_HEAD["$SSOT_TARGET"]="$head_has_target"
+else
+  declare -A seen_targets=()
+  add_candidate_ssot() {
+    local readme_p="$1" dir_p prefix_p matched=0 sp
+    dir_p="$(dirname "$readme_p")"
+    [[ -z "${seen_targets[$dir_p]+x}" ]] || return 0
+    case "$dir_p" in
+      */decisions/*|*/archive/*|*/archives/*|*/history/*|*归档/*) return 0 ;;
+    esac
+    seen_targets["$dir_p"]=1
+    if [[ "$dir_p" == "SSOT" || "$ALWAYS" == "1" ]]; then
+      matched=1
+    else
+      prefix_p="$(dirname "$dir_p")"
+      for sp in "${STAGED_PATHS[@]+"${STAGED_PATHS[@]}"}"; do
+        if [[ "$sp" == "$prefix_p" || "$sp" == "$prefix_p/"* ]]; then
+          matched=1
+          break
+        fi
+      done
+    fi
+    if [[ "$matched" -eq 1 ]]; then
+      TARGETS+=("$dir_p")
+      if [[ "$has_head" -eq 1 ]] && git cat-file -e "HEAD:$dir_p" 2>/dev/null; then
+        TARGET_HEAD["$dir_p"]=1
+      else
+        TARGET_HEAD["$dir_p"]=0
+      fi
+    fi
+  }
+  while IFS= read -r -d '' _rp; do
+    [[ -n "$_rp" ]] || continue
+    add_candidate_ssot "$_rp"
+  done < <(git ls-files --cached -z -- 'SSOT/README.md' '*/SSOT/README.md' 2>/dev/null || true)
+  if [[ "$has_head" -eq 1 ]]; then
+    while IFS= read -r -d '' _rp; do
+      [[ -n "$_rp" ]] || continue
+      add_candidate_ssot "$_rp"
+    done < <(git ls-tree -r --name-only -z HEAD -- 'SSOT/README.md' '*/SSOT/README.md' 2>/dev/null || true)
+  fi
+  if [[ -e "SSOT" && -z "${seen_targets[SSOT]+x}" ]]; then
+    TARGETS+=("SSOT")
+    TARGET_HEAD["SSOT"]="$head_has_target"
+  fi
+  unset _rp
+  (( ${#TARGETS[@]} > 0 )) || exit 0
+fi
 
 find_checker() {
   if [[ -n "${SSOT_CHECKER:-}" ]]; then
@@ -293,19 +351,30 @@ git_clean() {
 }
 
 is_relevant_wt_path() {
-  local p="$1"
+  local p="$1" t
   [[ -n "$p" ]] || return 1
   case "$p" in
     # *.[mM][dD] also covers AGENTS.md, CLAUDE.md, GEMINI.md, and .github/copilot-instructions.md.
-    "$SSOT_TARGET"|"$SSOT_TARGET/"*|*.[mM][dD]|*.[mM][dD][cC]|.cursorrules|.windsurfrules|.gitignore|*/.gitignore)
+    *.[mM][dD]|*.[mM][dD][cC]|.cursorrules|.windsurfrules|.gitignore|*/.gitignore)
       return 0 ;;
   esac
+  for t in "${TARGETS[@]}"; do
+    [[ "$p" == "$t" || "$p" == "$t/"* ]] && return 0
+  done
   return 1
 }
 
 need_snapshot=0
-if [[ ! -e "$SSOT_TARGET" || "$staged_del_on_disk" -eq 1 ]]; then
+if [[ "$staged_del_on_disk" -eq 1 ]]; then
   need_snapshot=1
+else
+  for _t in "${TARGETS[@]}"; do
+    if [[ ! -e "$_t" ]]; then
+      need_snapshot=1
+      break
+    fi
+  done
+  unset _t
 fi
 
 if [[ "$need_snapshot" -eq 0 && ( -n "${GIT_DIR:-}" || -n "${GIT_WORK_TREE:-}" ) ]]; then
@@ -365,14 +434,15 @@ cleanup() {
 trap cleanup EXIT
 
 stage_targeted_snapshot() {
-  python3 -B - "$REPO_ROOT" "$STAGE_DIR" "$SSOT_TARGET" "$CHECKER" <<'PY'
+  python3 -B - "$REPO_ROOT" "$STAGE_DIR" "$CHECKER" "${TARGETS[@]}" <<'PY'
 import ast
 import importlib.util
 import os
 import subprocess
 import sys
 
-repo, stage, ssot_target, checker = sys.argv[1:5]
+repo, stage, checker = sys.argv[1:4]
+ssot_targets = sys.argv[4:]
 routing_env = {
     "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
     "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -437,7 +507,8 @@ all_paths = set()
 all_dirs = set()
 initial = []
 submodules = []
-ssot_prefix = "" if ssot_target == "." else ssot_target + "/"
+ssot_prefixes = tuple("" if t == "." else t + "/" for t in ssot_targets)
+ssot_exact = set(ssot_targets)
 
 for rec in raw.split(b"\0"):
     if not rec:
@@ -459,9 +530,9 @@ for rec in raw.split(b"\0"):
     low = p.lower()
     if (
         mode == "120000"
-        or ssot_target == "."
-        or p == ssot_target
-        or p.startswith(ssot_prefix)
+        or "." in ssot_exact
+        or p in ssot_exact
+        or any(pref and p.startswith(pref) for pref in ssot_prefixes)
         or low.endswith((".md", ".mdc"))
         or p in (".cursorrules", ".windsurfrules", ".gitignore", ".gitmodules")
         or p.endswith("/.gitignore")
@@ -595,29 +666,34 @@ for rec in raw.split(b"\0"):
             os.makedirs(os.path.join(stage, p_bytes.decode("utf-8", "surrogateescape"), ".git"), exist_ok=True)
 PY
   fi
-  check_target="$STAGE_DIR/$SSOT_TARGET"
 fi
 
-if [[ ! -e "$check_target" && ! -L "$check_target" ]]; then
-  if [[ "$head_has_target" -eq 1 ]]; then
-    echo "ssot-precommit: commit removes tracked SSOT target '$SSOT_TARGET' (which exists in HEAD and may hold confirmed invariants). Restore it, or bypass intentionally with --no-verify." >&2
-    exit 1
+worst_rc=0
+for t in "${TARGETS[@]}"; do
+  check_target="$t"
+  [[ "$need_snapshot" -eq 0 ]] || check_target="$STAGE_DIR/$t"
+  if [[ ! -e "$check_target" && ! -L "$check_target" ]]; then
+    if [[ "${TARGET_HEAD[$t]:-0}" -eq 1 ]]; then
+      echo "ssot-precommit: commit removes tracked SSOT target '$t' (which exists in HEAD and may hold confirmed invariants). Restore it, or bypass intentionally with --no-verify." >&2
+      exit 1
+    fi
+    continue
   fi
-  exit 0
-fi
+  args=("$check_target")
+  if [[ "$has_head" -eq 1 ]]; then
+    args+=("--since" "HEAD")
+  fi
+  set +e
+  python3 -B "$CHECKER" "${args[@]}"
+  rc=$?
+  set -e
+  if [[ "$rc" -ne 0 ]]; then
+    worst_rc="$rc"
+  fi
+done
 
-args=("$check_target")
-if [[ "$has_head" -eq 1 ]]; then
-  args+=("--since" "HEAD")
-fi
-
-set +e
-python3 -B "$CHECKER" "${args[@]}"
-rc=$?
-set -e
-
-if [[ "$rc" -ne 0 ]]; then
-  echo "ssot-precommit: commit blocked by ssot-check.py (exit $rc). Fix errors above or bypass intentionally with --no-verify." >&2
-  exit "$rc"
+if [[ "$worst_rc" -ne 0 ]]; then
+  echo "ssot-precommit: commit blocked by ssot-check.py (exit $worst_rc). Fix errors above or bypass intentionally with --no-verify." >&2
+  exit "$worst_rc"
 fi
 exit 0

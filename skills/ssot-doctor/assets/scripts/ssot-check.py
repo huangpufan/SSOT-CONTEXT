@@ -101,7 +101,7 @@ class Report:
 
     def __init__(self, root, docs=None, sections=False, json_output=False):
         self.root, self.docs = root, docs
-        self.lines, self.compactions, self.unchecked, self.ext_routes, self.err_paths = [], [], [], [], []
+        self.lines, self.compactions, self.unchecked, self.ext_routes, self.child_routes, self.err_paths = [], [], [], [], [], []
         self.errors = self.warnings = 0
         self.sections, self.show_sections, self.json_output = {}, sections, json_output
 
@@ -129,16 +129,15 @@ class Report:
         self.compactions.append((relpath(path, self.root) if path else '.', detail))
 
     def finish(self, surface, since=None, touched=None):
-        if len(self.ext_routes) > EXT_ROUTE_ROLLUP:
-            by_doc = {}
-            for p, _, _ in self.ext_routes:
-                rel = relpath(p, self.root)
-                by_doc[rel] = by_doc.get(rel, 0) + 1
-            sample = rollup([f'{k} ({v})' for k, v in by_doc.items()], 5, ' file(s)')
-            self.info(None, f'{len(self.ext_routes)} external-space route(s) not read by this check across {len(by_doc)} file(s): {sample}')
-        else:
-            for p, num, tgt in self.ext_routes:
-                self.info(p, f'external-space route not read by this check: {tgt}', num)
+        for items, label, plural in ((self.ext_routes, 'external-space route', 'file(s)'), (self.child_routes, 'nested child SSOT route', 'space(s)')):
+            if len(items) > EXT_ROUTE_ROLLUP:
+                by = {}
+                for p, _, _ in items:
+                    rel = relpath(p, self.root)
+                    by[rel] = by.get(rel, 0) + 1
+                self.info(None, f'{len(items)} {label}(s) not read by this check across {len(by)} {plural}: {rollup([f"{k} ({v})" for k, v in by.items()], 5, " " + plural)}')
+            else:
+                for p, num, tgt in items: self.info(p, f'{label} not read by this check: {tgt}', num)
         if self.compactions:
             grouped = {}
             for where, detail in self.compactions:
@@ -304,19 +303,15 @@ LINK_END_RE = re.compile(r"""[ \t]*(?:(?:"[^"]*"|'[^']*'|\([^)]*\))[ \t]*)?\)"""
 
 def parse_destination(line, start):
     pos, n = start, len(line)
-    while pos < n and line[pos] in ' \t':
-        pos += 1
+    while pos < n and line[pos] in ' \t': pos += 1
     if pos < n and line[pos] == '<':
-        end = line.find('>', pos)
-        if end == -1: return None
+        if (end := line.find('>', pos)) == -1: return None
         dest, pos = line[pos + 1:end], end + 1
     else:
         depth, begin = 0, pos
         while pos < n:
             ch = line[pos]
-            if ch == '\\' and pos + 1 < n:
-                pos += 2
-                continue
+            if ch == '\\' and pos + 1 < n: pos += 2; continue
             if ch in ' \t': break
             if ch == '(': depth += 1
             elif ch == ')':
@@ -324,17 +319,14 @@ def parse_destination(line, start):
                 depth -= 1
             pos += 1
         dest = line[begin:pos]
-    end = LINK_END_RE.match(line, pos)
-    return (dest, end.end()) if end else None
+    return (dest, end.end()) if (end := LINK_END_RE.match(line, pos)) else None
 
 def inline_links(line):
     end = 0
     for label in LABEL_RE.finditer(line):
         if label.start() < end: continue
-        target = parse_destination(line, label.end())
-        if target:
-            dest, end = target
-            yield label, dest, end
+        if (target := parse_destination(line, label.end())):
+            dest, end = target; yield label, dest, end
 
 def links_in(line):
     return (dest for _, dest, _ in inline_links(line))
@@ -342,26 +334,20 @@ def links_in(line):
 def link_targets(text, md=None):
     for num, line in markdown_lines(text) if md is None else md:
         line = blank_inline_code(line)
-        for destination in links_in(line):
-            yield num, destination
-        ref = REFDEF_RE.match(line)
-        if ref: yield num, ref.group(2).strip('<>')
+        for dest in links_in(line): yield num, dest
+        if (ref := REFDEF_RE.match(line)): yield num, ref.group(2).strip('<>')
 
 def local_link(tgt):
     return not SCHEME_RE.match(tgt) and (GENERAL[0] or not unquote(tgt).startswith('/'))
 
 def resolve(doc, tgt):
-    tgt = re.sub(r'\\([!-/:-@\[-`{-~])', '\\1', tgt)
-    path_part, _, fragment = tgt.partition('#')
+    path_part, _, frag = re.sub(r'\\([!-/:-@\[-`{-~])', '\\1', tgt).partition('#')
     path_part = unquote(path_part.partition('?')[0])
-    if not path_part: return doc, fragment
-    return normpath(join(dirname(doc), path_part)), fragment
+    return (normpath(join(dirname(doc), path_part)) if path_part else doc), frag
 
 def populated(base):
-    try:
-        return any(name != '.git' for name in os.listdir(base))
-    except OSError:
-        return False
+    try: return any(name != '.git' for name in os.listdir(base))
+    except OSError: return False
 
 def check_link(r, doc, num, tgt, links=None, missing=None):
     tgt = tgt.strip()
@@ -371,51 +357,31 @@ def check_link(r, doc, num, tgt, links=None, missing=None):
         if not GENERAL[0]: return
     dest, fragment = resolve(doc, tgt)
     if r.docs is not None and dest not in r.docs: return
-    def broken(reason):
-        r.error(doc, f'{reason}: {tgt}', num, related=dest)
+    broken = lambda reason: r.error(doc, f'{reason}: {tgt}', num, related=dest)
     if not local(dest):
         if GENERAL[0]:
-            try:
-                os.stat(dest)
-            except FileNotFoundError:
-                broken('missing external-space target')
-                return
-            except OSError as error:
-                r.unchecked.append(f'external-space target {tgt}: {error}')
-                return
-            r.ext_routes.append((doc, num, tgt))
+            try: os.stat(dest)
+            except FileNotFoundError: broken('missing external-space target')
+            except OSError as error: r.unchecked.append(f'external-space target {tgt}: {error}')
+            else: r.ext_routes.append((doc, num, tgt))
             return
-        nested = nested_root(dest)
-        if nested is None:
-            r.warn(doc, f'link leaves the repository; requires the same sibling folders: {tgt}', num)
-            return
-        if real_path(dest) != nested and not populated(nested):
-            r.info(doc, f'nested repository/submodule is not populated here; link target not verified: {tgt}', num)
-            return
-        if not os.path.exists(dest):
-            broken('broken link (in nested repository)')
-            return
+        if (nested := nested_root(dest)) is None: r.warn(doc, f'link leaves the repository; requires the same sibling folders: {tgt}', num); return
+        if real_path(dest) != nested and not populated(nested): r.info(doc, f'nested repository/submodule is not populated here; link target not verified: {tgt}', num); return
+        if not os.path.exists(dest): broken('broken link (in nested repository)'); return
     elif not os.path.exists(dest):
         if missing is not None: missing.append((doc, num, tgt, dest))
-        else:
-            broken('broken link')
+        else: broken('broken link')
         return
     elif links is not None and dest != doc: links.append((doc, num, tgt, dest))
     if not fragment or not isfile(dest): return
-    line_anchor = LINE_ANCHOR_RE.match(fragment)
-    if line_anchor:
+    if (la := LINE_ANCHOR_RE.match(fragment)):
         try:
-            with open(dest, encoding='utf-8', errors='replace') as handle:
-                length = sum(1 for _ in handle)
-        except OSError as error:
-            r.unchecked.append(f'{tgt}: {error}')
-            return
-        start_line = int(line_anchor[1])
-        end_line = int(line_anchor[2] or line_anchor[1])
-        if start_line < 1 or end_line < start_line: broken('invalid line anchor')
-        elif end_line > length: broken('line anchor past end of file')
-        else:
-            r.warn(doc, f'line anchors drift when the file changes; link a heading: {tgt}', num)
+            with open(dest, encoding='utf-8', errors='replace') as h: length = sum(1 for _ in h)
+        except OSError as error: r.unchecked.append(f'{tgt}: {error}'); return
+        s, e = int(la[1]), int(la[2] or la[1])
+        if s < 1 or e < s: broken('invalid line anchor')
+        elif e > length: broken('line anchor past end of file')
+        else: r.warn(doc, f'line anchors drift when the file changes; link a heading: {tgt}', num)
     elif dest.lower().endswith('.md') and unquote(fragment) not in anchors(dest): broken('missing heading anchor')
 WRAP_MIN_RUN = 3
 WRAP_MAX_WIDTH = 100
@@ -425,15 +391,13 @@ def hard_wrapped_paragraphs(text, md=None):
     run_start, run_length, in_item = None, 0, False
     for num, line in markdown_lines(text) if md is None else md:
         stripped = line.strip()
-        starts_item = bool(re.match(r'^\s*([-*+]|\d+[.)])\s', line))
-        ends_run = not stripped or len(stripped) > WRAP_MAX_WIDTH or line.endswith(('  ', '\\')) or BLOCK_START_RE.match(line) and not starts_item or line.startswith(('    ', '\t')) and not in_item
-        if ends_run or starts_item:
+        starts = bool(re.match(r'^\s*([-*+]|\d+[.)])\s', line))
+        ends = not stripped or len(stripped) > WRAP_MAX_WIDTH or line.endswith(('  ', '\\')) or BLOCK_START_RE.match(line) and not starts or line.startswith(('    ', '\t')) and not in_item
+        if ends or starts:
             if run_length >= WRAP_MIN_RUN: yield run_start
-            run_start, run_length, in_item = (num, 1, True) if starts_item and not ends_run else (None, 0, False)
+            run_start, run_length, in_item = (num, 1, True) if starts and not ends else (None, 0, False)
             continue
-        if run_start is None: run_start, run_length = num, 1
-        else:
-            run_length += 1
+        run_start, run_length = (num, 1) if run_start is None else (run_start, run_length + 1)
     if run_length >= WRAP_MIN_RUN: yield run_start
 
 def doc_rel_parts(doc, ssot):
@@ -641,43 +605,31 @@ def check_bloat(r, doc, entry, ssot, text, shards_set, cold_set, md):
     owned = doc == entry or inside(doc, ssot) and (not GENERAL[0] or doc in shards_set)
     ext = not GENERAL[0] and not owned
     vis, opens, closes = scan_document_lines(text)
-    if cold_index(doc, ssot, entry):
-        check_cold_index(r, doc, md, vis, owned)
-        return 'cold'
+    if cold_index(doc, ssot, entry): check_cold_index(r, doc, md, vis, owned); return 'cold'
     if doc in cold_set or doc not in shards_set and cold_archive(doc, ssot, entry, text, md): return 'cold'
     all_h = list(headings(text, md))
     c_start, inv_spans, inv_chars = find_cold_boundary(vis, all_h, opens, closes)
     wc, wb = measure_visible(vis, c_start, inv_spans, skip_rows=is_reg)
     tb = utf8_bytes(text)
-    wh = [(n, l, r) for n, l, r in all_h if not in_cold(n, c_start, inv_spans)]
-    wd_h = sum(1 for _, _, r in wh if DATE_RE.search(r))
-    wd_b = sum(1 for n, ln in md if not in_cold(n, c_start, inv_spans) and DATED_BULLET_RE.match(ln))
+    wh = [(n, l, t) for n, l, t in all_h if not in_cold(n, c_start, inv_spans)]
+    wd_h = sum(bool(DATE_RE.search(t)) for _, _, t in wh)
+    wd_b = sum(not in_cold(n, c_start, inv_spans) and bool(DATED_BULLET_RE.match(ln)) for n, ln in md)
     wd, wd_lbl = (wd_h, 'dated headings') if wd_h >= DATED_HEADINGS else (wd_h + wd_b, 'dated entries')
     lim = README_CHARS if doc == entry else DOC_CHARS
     cdest = 'a cold archive (or trailing ## History (cold) if layout is fixed)' if GENERAL[0] or ext else 'a cold archive (decisions/ or *-history.md)'
     dact = 'propose consolidation/cold archive' if ext else 'consolidate + cold archive (or ## History (cold) if layout fixed)' if GENERAL[0] else 'consolidate + offload history to cold archive'
-    pfx = 'external owner, ' if ext else ''
-    sact = 'propose split/consolidation' if ext or GENERAL[0] else 'split by topic'
-    dated_tail = f'consolidate current behavior and move superseded history to {cdest}'
-    split_tail = 'split it by topic or move detail out'
-
+    pfx, sact = ('external owner, ' if ext else ''), ('propose split/consolidation' if ext or GENERAL[0] else 'split by topic')
+    dated_tail, split_tail = f'consolidate current behavior and move superseded history to {cdest}', 'split it by topic or move detail out'
     def emit(level, line, msg, cand):
         if doc != entry and (wc > lim or wb > DOC_BYTES) and line is None: msg += largest_sections(r.sections.get(relpath(doc, r.root), []))
-        r.add(level, doc, line, msg)
-        r.compact(doc, cand)
-    dated = wd >= DATED_HEADINGS
-    over = f'{wc} characters is past the {lim}-character reading budget'
-    dated_size = f'{wd} {wd_lbl}'
+        r.add(level, doc, line, msg); r.compact(doc, cand)
+    dated, over, ds = wd >= DATED_HEADINGS, f'{wc} characters is past the {lim}-character reading budget', f'{wd} {wd_lbl}'
     if doc == entry:
-        non_inv = [(n, t, c) for n, _, t, c in h2_sections(vis, all_h, c_start, skip_rows=True)
-                   if not normalized(t).startswith(RULE_HEADINGS)]
+        non_inv = [(n, t, c) for n, _, t, c in h2_sections(vis, all_h, c_start, skip_rows=True) if not normalized(t).startswith(RULE_HEADINGS)]
         if wc > lim:
             top = max(non_inv, key=lambda x: x[2], default=None)
             lg = f'; largest section: ## {top[1]} ({top[2]} chars)' if top and top[2] > 0 else ''
-            prose = f' and has {dated_size}' if dated else ''
-            action = dated_tail if dated else split_tail
-            cand = f'{wc} entry chars, {dated_size} -> {dact}' if dated else f'{wc} entry prose chars -> trim/split entry'
-            emit('WARN', None, f'{over} (invariant rows not counted){prose}{lg}; {action}', cand)
+            emit('WARN', None, f"{over} (invariant rows not counted){(f' and has {ds}' if dated else '')}{lg}; {dated_tail if dated else split_tail}", f'{wc} entry chars, {ds} -> {dact}' if dated else f'{wc} entry prose chars -> trim/split entry')
         for sl, title, sc in non_inv:
             if not normalized(title).startswith(ENTRY_CORE_SECTIONS) and sc > ENTRY_SECTION_CHARS:
                 emit('INFO', sl, f"entry section '## {title}' is {sc} characters (>{ENTRY_SECTION_CHARS}); move detail to a topic owner or prune resolved items", f'## {title} ({sc} chars) -> move detail or prune')
@@ -688,25 +640,18 @@ def check_bloat(r, doc, entry, ssot, text, shards_set, cold_set, md):
             if not any(w == relpath(entry, r.root) and 'sharding' in d for w, d in r.compactions): r.compact(doc, f'{csz} total -> propose sharding/trimming entry')
     else:
         h2 = sum(l == 2 for _, l, _ in wh)
-        many = not is_reg and h2 >= MEGA_DOC_H2_SECTIONS
-        lvl = 'WARN' if wc > lim and owned else 'INFO'
-        size = f'{wc} chars' if wc > lim else f'{wb} bytes'
+        many, lvl, size = not is_reg and h2 >= MEGA_DOC_H2_SECTIONS, ('WARN' if wc > lim and owned else 'INFO'), (f'{wc} chars' if wc > lim else f'{wb} bytes')
         if DATED_EARLY_CHARS < wc <= lim and dated:
-            emit('INFO', None, f'{wc} characters with {dated_size}; consolidate current state and move superseded history to {cdest}', f'{pfx}{wc} chars, {dated_size} -> {dact}')
+            emit('INFO', None, f'{wc} characters with {ds}; consolidate current state and move superseded history to {cdest}', f'{pfx}{wc} chars, {ds} -> {dact}')
         elif wc > lim or wb > DOC_BYTES:
             if dated:
                 head = f'{over} and has' if wc > lim else f'{wb} bytes ({wc} chars; >{DOC_BYTES} bytes) with'
-                msg, cand = f'{head} {dated_size}; {dated_tail}', f'{size}, {dated_size} -> {dact}'
+                msg, cand = f'{head} {ds}; {dated_tail}', f'{size}, {ds} -> {dact}'
             elif wc > lim and many:
-                msg = f'{wc} characters across {h2} level-2 sections is past the {lim}-character reading budget; consider splitting by topic or moving detail out'
-                cand = f'{size}, {h2} sections -> {sact}'
+                msg, cand = f'{wc} characters across {h2} level-2 sections is past the {lim}-character reading budget; consider splitting by topic or moving detail out', f'{size}, {h2} sections -> {sact}'
             else:
-                if wc > lim: head = over + (' (invariant rows not counted)' if is_reg else '')
-                else:
-                    sec = f' across {h2} level-2 sections' if many else ''
-                    head = f'{wb} bytes ({wc} chars{sec}; >{DOC_BYTES} bytes) is past the UTF-8 reading budget'
-                msg = f'{head}; {split_tail}'
-                cand = size + (f', {h2} sections' if many and wc <= lim else '') + f' -> {sact}'
+                head = (over + (' (invariant rows not counted)' if is_reg else '')) if wc > lim else f"{wb} bytes ({wc} chars{(f' across {h2} level-2 sections' if many else '')}; >{DOC_BYTES} bytes) is past the UTF-8 reading budget"
+                msg, cand = f'{head}; {split_tail}', size + (f', {h2} sections' if many and wc <= lim else '') + f' -> {sact}'
             emit(lvl, None, msg, pfx + cand)
     if c_start is not None:
         if inv_chars > INVERTED_CHARS:
@@ -816,40 +761,26 @@ def rule_rows(text, doc):
     return table_rows(found[1] if found else [], doc)
 
 def validate_register_tables(r, doc, lines, body, tables, seen, shard_nums=(), doc_text=None, entry=False):
-    refdefs = refdef_map(lines)
-    stats = {n: (len(ln), utf8_bytes(ln)) for n, ln in lines}
+    refdefs, stats = refdef_map(lines), {n: (len(ln), utf8_bytes(ln)) for n, ln in lines}
     row_count, long, retired, active = 0, [], [], []
     if not tables:
         for n, ln in body:
-            if n not in shard_nums and re.search(f'\\b{ID_PAT}\\b', blank_inline_code(ln)):
-                r.error(doc, f'invariants must be written as a table ({RULE_COLUMNS}) so they can be checked', n)
-                break
+            if n not in shard_nums and re.search(f'\\b{ID_PAT}\\b', blank_inline_code(ln)): r.error(doc, f'invariants must be written as a table ({RULE_COLUMNS}) so they can be checked', n); break
     for tbl in tables:
         hn, hdr = tbl[0]
-        if len(hdr) != 6:
-            r.error(doc, f'invariants table needs 6 columns: {RULE_COLUMNS}', hn)
-            continue
-        if any(c.strip('`* ').lower() not in names for c, names in zip(hdr, RULE_HEADERS)):
-            r.error(doc, f'invariants table columns must be, in order: {RULE_COLUMNS} (or 类型 / 规则 / 解释位置 / 状态 / 来源)', hn)
-            continue
-        if len(tbl) < 2 or len(tbl[1][1]) != 6 or not all(SEPARATOR_RE.match(c) for c in tbl[1][1]):
-            r.error(doc, 'invariants table needs a separator row (|---|---|...) under its header', hn)
-            continue
+        if len(hdr) != 6: r.error(doc, f'invariants table needs 6 columns: {RULE_COLUMNS}', hn); continue
+        if any(c.strip('`* ').lower() not in names for c, names in zip(hdr, RULE_HEADERS)): r.error(doc, f'invariants table columns must be, in order: {RULE_COLUMNS} (or 类型 / 规则 / 解释位置 / 状态 / 来源)', hn); continue
+        if len(tbl) < 2 or len(tbl[1][1]) != 6 or not all(SEPARATOR_RE.match(c) for c in tbl[1][1]): r.error(doc, 'invariants table needs a separator row (|---|---|...) under its header', hn); continue
         for n, cells in tbl[2:]:
-            if len(cells) != 6:
-                r.error(doc, 'invariants row does not have 6 cells', n)
-                continue
+            if len(cells) != 6: r.error(doc, 'invariants row does not have 6 cells', n); continue
             ident, kind, rule, explained, status, source = cells
             ident, status = ident.strip('`* '), status.strip('`* ')
             if not RULE_ID_RE.match(ident): r.error(doc, f"invariant ID '{ident}' should look like INV-01", n)
             elif ident in seen:
                 fd, fl = seen[ident]
-                where = f'line {fl}' if fd == doc else f'{relpath(fd, r.root)}:{fl}'
-                r.error(doc, f'duplicate invariant ID {ident} (first on {where})', n)
+                r.error(doc, f"duplicate invariant ID {ident} (first on {f'line {fl}' if fd == doc else f'{relpath(fd, r.root)}:{fl}'})", n)
             else:
-                seen[ident] = doc, n
-                row_count += 1
-                rl, rb = stats.get(n, (0, 0))
+                seen[ident] = doc, n; row_count += 1; rl, rb = stats.get(n, (0, 0))
                 if rl > ROW_CHARS or rb > ROW_BYTES: long.append((n, ident, rl, rb))
             if not kind: r.error(doc, f'invariant {ident} needs a kind (product promise, architecture invariant, or process rule)', n)
             if not rule: r.error(doc, f'invariant {ident} has an empty rule', n)
@@ -858,15 +789,12 @@ def validate_register_tables(r, doc, lines, body, tables, seen, shard_nums=(), d
             for tgt in targets:
                 path = None if SCHEME_RE.match(tgt) else resolve(doc, tgt)[0]
                 if GENERAL[0] and (path is None or not local(path)): r.info(doc, f'external explanation not checked: {tgt}', n)
-                elif path is None or not local(path) or not path.lower().endswith('.md'):
-                    r.error(doc, f'invariant {ident} needs a Markdown explanation in the same repository ({tgt}); URLs, other repositories, and symlink escapes are not explanations', n)
+                elif path is None or not local(path) or not path.lower().endswith('.md'): r.error(doc, f'invariant {ident} needs a Markdown explanation in the same repository ({tgt}); URLs, other repositories, and symlink escapes are not explanations', n)
             if status.lower() not in RULE_STATUSES: r.error(doc, f"invariant {ident} status '{status}' must be confirmed, candidate, or retired", n)
             elif status.lower() == 'retired': retired.append((n, ident))
-            else:
-                active.append((n, ident))
+            else: active.append((n, ident))
             if not source: r.error(doc, f'invariant {ident} needs a source (user directive, decision, or date)', n)
-    if active and declared_cold_shard(doc, doc_text, entry=entry):
-        r.warn(doc, f'{len(active)} active (confirmed/candidate) invariant row(s) in cold shard {basename(doc)}; routine preflight skips cold shards — move active rules to an active shard or set ssot_tier: warm', active[0][0])
+    if active and declared_cold_shard(doc, doc_text, entry=entry): r.warn(doc, f'{len(active)} active (confirmed/candidate) invariant row(s) in cold shard {basename(doc)}; routine preflight skips cold shards — move active rules to an active shard or set ssot_tier: warm', active[0][0])
     cold_shard = cold_retired_shard(doc, doc_text, row_count, len(retired), len(active), entry=entry)
     if long and not cold_shard:
         top, lim_s, top_s, _, clim = row_limit_summary(long, ROW_CHARS, ROW_BYTES)
@@ -880,63 +808,46 @@ def validate_register_tables(r, doc, lines, body, tables, seen, shard_nums=(), d
     return row_count, cold_shard, len(retired)
 
 def looks_like_invariants_table(table):
-    header = {cell.strip('`* ').lower() for cell in table[0][1]}
-    matched_cols = sum(1 for names in RULE_HEADERS if any(name in header for name in names))
-    if matched_cols >= 2 or len(table[0][1]) == 6: return True
-    return any(RULE_ID_RE.match(cells[0].strip('`* ')) for _, cells in table[1:] if cells)
+    hdr = {c.strip('`* ').lower() for c in table[0][1]}
+    return sum(any(nm in hdr for nm in names) for names in RULE_HEADERS) >= 2 or len(table[0][1]) == 6 or any(RULE_ID_RE.match(cells[0].strip('`* ')) for _, cells in table[1:] if cells)
 
 def shard_tables(lines, text):
     sections = invariant_spans(text, lines)
     if not sections:
-        all_tables = pipe_tables(lines)
-        inv_tables = [table for table in all_tables if looks_like_invariants_table(table)]
-        return lines, inv_tables if inv_tables else all_tables
-    in_section = lambda num: any(start < num and (end is None or num < end) for start, end in sections)
-    body = [(n, line) for n, line in lines if in_section(n)]
-    outside = [(n, line) for n, line in lines if not in_section(n)]
-    tables = [t for start, end in sections for t in pipe_tables(span_lines(lines, start + 1, end))]
-    tables.extend(t for t in pipe_tables(outside) if looks_like_invariants_table(t))
-    tables.sort(key=lambda tbl: tbl[0][0])
+        all_t = pipe_tables(lines); inv_t = [t for t in all_t if looks_like_invariants_table(t)]
+        return lines, inv_t or all_t
+    in_s = lambda n: any(s < n and (e is None or n < e) for s, e in sections)
+    body, outside = [(n, ln) for n, ln in lines if in_s(n)], [(n, ln) for n, ln in lines if not in_s(n)]
+    tables = [t for s, e in sections for t in pipe_tables(span_lines(lines, s + 1, e))] + [t for t in pipe_tables(outside) if looks_like_invariants_table(t)]
+    tables.sort(key=lambda t: t[0][0])
     return body, tables
 
 def check_invariants(r, entry, text, ssot):
-    lines = list(markdown_lines(text))
-    found = invariant_tables(lines, text)
-    if found is None:
-        r.warn(entry, 'no Invariants section; add one (it may say there are none yet)')
-        return [], set()
+    lines = list(markdown_lines(text)); found = invariant_tables(lines, text)
+    if found is None: r.warn(entry, 'no Invariants section; add one (it may say there are none yet)'); return [], set()
     body, tables = found
     shards, shard_nums = linked_shards(entry, lines, body, ssot, r.docs, tables)
-    seen = {}
-    inline_rows, _, retired = validate_register_tables(r, entry, lines, body, tables, seen, shard_nums, text, entry=True)
+    seen = {}; inline_rows, _, retired = validate_register_tables(r, entry, lines, body, tables, seen, shard_nums, text, entry=True)
     inv_base = 'invariants' if GENERAL[0] or basename(ssot) != 'SSOT' else 'SSOT/invariants'
     if inline_rows >= INLINE_SHARD_ROWS:
         tgt = f'{inv_base}/<topic>.md (relative to entry dir)' if inv_base == 'invariants' else f'{inv_base}/<topic>.md'
         r.info(entry, f'{inline_rows} inline invariant rows in {basename(entry)}; optional topic shards ({tgt}) keep entry reads small')
-        if retired >= RETIRED_ROWS: r.compact(entry, f'{inline_rows} inline; {retired} retired -> propose sharding into {inv_base}/<topic>.md + {inv_base}/retired.md')
-        else:
-            r.compact(entry, f'{inline_rows} inline -> propose sharding into {inv_base}/<topic>.md')
+        r.compact(entry, f'{inline_rows} inline; {retired} retired -> propose sharding into {inv_base}/<topic>.md + {inv_base}/retired.md' if retired >= RETIRED_ROWS else f'{inline_rows} inline -> propose sharding into {inv_base}/<topic>.md')
     elif retired >= RETIRED_ROWS:
-        act = f'move to {inv_base}/retired.md' if any(declared_cold_shard(p, t) for p, t in shards) else f'propose {inv_base}/retired.md'
-        r.compact(entry, f'{retired} retired -> {act}')
+        r.compact(entry, f"{retired} retired -> {('move to' if any(declared_cold_shard(p, t) for p, t in shards) else 'propose')} {inv_base}/retired.md")
     cold_set = set()
     for sp, st in shards:
-        sl = list(markdown_lines(st))
-        sb, stbl = shard_tables(sl, st)
+        sl = list(markdown_lines(st)); sb, stbl = shard_tables(sl, st)
         srows, is_cold, _ = validate_register_tables(r, sp, sl, sb, stbl, seen, (), st)
         sb_len = utf8_bytes(st)
         if is_cold:
             cold_set.add(sp)
             if len(st) > COLD_SHARD_CHARS or sb_len > COLD_SHARD_BYTES:
                 sz, csz = fmt_size(len(st), sb_len, COLD_SHARD_CHARS, COLD_SHARD_BYTES)
-                r.info(sp, f'cold retired shard is {sz}; split by year or topic to avoid tool truncation')
-                r.compact(sp, f'cold shard {csz} -> split cold archive')
+                r.info(sp, f'cold retired shard is {sz}; split by year or topic to avoid tool truncation'); r.compact(sp, f'cold shard {csz} -> split cold archive')
         elif len(st) > SHARD_CHARS or sb_len > SHARD_BYTES or srows > SHARD_ROWS:
-            if len(st) > SHARD_CHARS or srows > SHARD_ROWS: sz, csz = f'{len(st)} characters and {srows} row(s) (>{SHARD_CHARS} chars or >{SHARD_ROWS} rows)', f'{len(st)} chars'
-            else:
-                sz, csz = f'{sb_len} bytes ({len(st)} chars) and {srows} row(s) (>{SHARD_BYTES} bytes)', f'{sb_len} bytes'
-            r.info(sp, f'invariants shard is {sz}; split by sub-topic or trim rows to avoid tool truncation')
-            r.compact(sp, f'{csz}/{srows} rows -> split shard')
+            sz, csz = (f'{len(st)} characters and {srows} row(s) (>{SHARD_CHARS} chars or >{SHARD_ROWS} rows)', f'{len(st)} chars') if len(st) > SHARD_CHARS or srows > SHARD_ROWS else (f'{sb_len} bytes ({len(st)} chars) and {srows} row(s) (>{SHARD_BYTES} bytes)', f'{sb_len} bytes')
+            r.info(sp, f'invariants shard is {sz}; split by sub-topic or trim rows to avoid tool truncation'); r.compact(sp, f'{csz}/{srows} rows -> split shard')
     return shards, cold_set
 # Suppress index refresh/monitor/lazy fetch; do not inherit caller repository routing.
 GIT_ROUTING_ENV = {'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_SHALLOW_FILE', 'GIT_PREFIX', 'GIT_IMPLICIT_WORK_TREE'}
@@ -1011,113 +922,87 @@ class PathIndex:
 
 def present_paths(top):
     deleted = set(git_output(top, 'ls-files', '-z', '--deleted').split('\x00'))
-    present = set()
-    for entry in git_output(top, 'ls-files', '-z', '-t', '--cached', '--others', '--exclude-standard').split('\x00'):
-        tag, _, path = entry.partition(' ')
-        if path and (tag == 'S' or path not in deleted): present.add(path)
-    return present
+    return {p for e in git_output(top, 'ls-files', '-z', '-t', '--cached', '--others', '--exclude-standard').split('\x00') for tag, _, p in (e.partition(' '),) if p and (tag == 'S' or p not in deleted)}
 
 def removals(top, index, shallow, since=None):
     found = {}
-
     def record(old, commit, date, new):
-        for key in set(index.matching(old)):
-            found.setdefault(key, []).append((old, commit, date, new))
+        for key in set(index.matching(old)): found.setdefault(key, []).append((old, commit, date, new))
     staged = iter(git_output(top, 'diff', '-z', '--cached', 'HEAD', '-M', '--name-status', '--diff-filter=DR', '--').split('\x00'))
-    for status in staged:
-        if status:
-            old = next(staged)
-            record(old, None, None, next(staged) if status.startswith('R') else None)
+    for st in staged:
+        if st: record(next(staged), None, None, next(staged) if st.startswith('R') else None)
     for old in git_output(top, 'ls-files', '-z', '--deleted').split('\x00'):
         if old: record(old, None, None, None)
     history = f'{since}..HEAD' if since else 'HEAD'
     if since and git_output(top, 'rev-parse', f'{since}^{{commit}}').strip() == git_output(top, 'rev-parse', 'HEAD').strip(): return found
-    # Merge logs include only self-removals; resolve renames only for matching commits.
-    for options, lead in ((('--no-merges',), '\n'), (('--merges', '-c'), '')):
-        commit = date = None
-        expect_lead = False
-        log = git_output(top, 'log', history, '-z', *options, '--no-renames', '--diff-filter=D', '--name-only', '--format=/%H %as')
-        for token in log.split('\x00'):
-            if expect_lead and lead and token.startswith(lead): token = token[len(lead):]
-            elif token.startswith('/'):
-                commit, date = token[1:].split(' ')
-                expect_lead = True
-                continue
-            expect_lead = False
-            if token: record(token, commit, date, None)
-    moves, commits = {}, {event[1] for events in found.values() for event in events} - {None}
+    for opts, lead in ((('--no-merges',), '\n'), (('--merges', '-c'), '')):
+        commit = date = None; exp_lead = False
+        for tok in git_output(top, 'log', history, '-z', *opts, '--no-renames', '--diff-filter=D', '--name-only', '--format=/%H %as').split('\x00'):
+            if exp_lead and lead and tok.startswith(lead): tok = tok[len(lead):]
+            elif tok.startswith('/'): commit, date = tok[1:].split(' '); exp_lead = True; continue
+            exp_lead = False
+            if tok: record(tok, commit, date, None)
+    moves, commits = {}, {ev[1] for evs in found.values() for ev in evs} - {None}
     for commit in commits:
-        try:
-            moved = iter(git_output(top, 'diff-tree', '-z', '-r', '-M', '--name-status', '--diff-filter=R', '--root', '-m', '--first-parent', '--no-commit-id', commit).split('\x00'))
+        try: moved = iter(git_output(top, 'diff-tree', '-z', '-r', '-M', '--name-status', '--diff-filter=R', '--root', '-m', '--first-parent', '--no-commit-id', commit).split('\x00'))
         except GitError:
-            # Parent may be beyond the shallow boundary; retain the deletion.
             if shallow: continue
             raise
-        for status in moved:
-            if status:
-                old = next(moved)
-                moves[commit, old] = next(moved)
+        for st in moved:
+            if st: old = next(moved); moves[commit, old] = next(moved)
     order = {sha: at for at, sha in enumerate(git_output(top, 'rev-list', '--topo-order', history).split())} if len(commits) > 1 else {}
-    for key, events in found.items():
-        events.sort(key=lambda event: -1 if event[1] is None else order.get(event[1], len(order)))
-        found[key] = [(old, c, d, n or moves.get((c, old))) for old, c, d, n in events]
+    for key, evs in found.items():
+        evs.sort(key=lambda ev: -1 if ev[1] is None else order.get(ev[1], len(order)))
+        found[key] = [(old, c, d, n or moves.get((c, old))) for old, c, d, n in evs]
     return found
 
 def check_removed(r, ssot, mentions, since):
     if not mentions and not since: return
-    try:
-        top = top_level(ssot)
+    try: top = top_level(ssot)
     except FileNotFoundError:
         if since: r.unchecked.append(f'--since {since}: git is not available')
-        else:
-            r.info(None, 'git is not available; removed-file mentions not checked')
+        else: r.info(None, 'git is not available; removed-file mentions not checked')
         return
     except GitError as error:
         if 'not a git repository' in str(error):
             if since: r.unchecked.append(f'--since {since}: not in a git work tree')
-            else:
-                r.info(None, 'not in a git work tree, so mentions of removed files were not checked')
-        else:
-            r.unchecked.append(f'mentions of removed files: git failed ({error})')
+            else: r.info(None, 'not in a git work tree, so mentions of removed files were not checked')
+        else: r.unchecked.append(f'mentions of removed files: git failed ({error})')
         return
     head, stderr = verify(top, 'HEAD')
     if head == GIT_NO:
         if since: r.unchecked.append(f'--since {since}: repository has no commits')
         return
-    if head != 0:
-        r.unchecked.append(f'mentions of removed files: git failed ({stderr.strip() or head})')
-        return
-    if since and verify(top, f'{since}^{{commit}}')[0] != 0:
-        r.unchecked.append(f'--since {since} is not a commit in this repository')
-        return
+    if head != 0: r.unchecked.append(f'mentions of removed files: git failed ({stderr.strip() or head})'); return
+    if since and verify(top, f'{since}^{{commit}}')[0] != 0: r.unchecked.append(f'--since {since} is not a commit in this repository'); return
     if not mentions: return
-    pending = {}
+    pending, sr = {}, real_path(dirname(ssot)) if not GENERAL[0] and inside(dirname(ssot), top) and real_path(dirname(ssot)) != top else None
+    srel = relpath(sr, top).replace(os.sep, '/') if sr else None
     for doc, num, written, text in mentions:
         if written.startswith(('./', '../')):
             full = normpath(join(dirname(doc), written))
             if lexists(full) or not inside(full, top): continue
             key = relpath(real_path(full), top).replace(os.sep, '/'), True
-        elif lexists(join(top, written)): continue
-        else:
-            key = written, False
+        elif sr and lexists(join(sr, written)) or lexists(join(top, written)): continue
+        else: key = written, False
         pending.setdefault((doc, key), []).append((num, text))
     if not pending: return
     try:
         present = present_paths(top)
-        exists = PathIndex({key for _, key in pending})
-        listed = {key for path in present for key in exists.matching(path)}
-        pending = {item: places for item, places in pending.items() if item[1] not in listed}
+        sub_ex = {(d, (w, False)): (f'{srel}/{w}', True) for d, (w, ex) in pending if srel and not ex and f'{srel}/{w}' not in present}
+        listed = {key for path in present for key in PathIndex({k for _, k in pending}).matching(path)}
+        pending = {it: pl for it, pl in pending.items() if it[1] not in listed or it in sub_ex}
         if not pending: return
         shallow = git_output(top, 'rev-parse', '--is-shallow-repository').strip() == 'true'
-        events = removals(top, PathIndex({key for _, key in pending}), shallow, since)
+        events = removals(top, PathIndex({k for _, k in pending} | {sub_ex[it] for it in pending if it in sub_ex}), shallow, since)
     except (GitError, FileNotFoundError) as error:
-        r.unchecked.append(f'mentions of removed files: git failed ({error})')
-        return
+        r.unchecked.append(f'mentions of removed files: git failed ({error})'); return
     found = unknown = 0
-    for (doc, key), places in sorted(pending.items(), key=lambda item: (item[0][0], item[1][0][0])):
-        matches = events.get(key)
+    for (doc, key), places in sorted(pending.items(), key=lambda it: (it[0][0], it[1][0][0])):
+        sk = sub_ex.get((doc, key))
+        matches = (events.get(sk) if sk else None) or (None if key in listed else events.get(key))
         if not matches:
-            unknown += len(places)
+            if key not in listed: unknown += len(places)
             continue
         commits = {c for _, c, _, _ in matches} - {None}
         places = [(n, t) for n, t in places if not any(c.startswith(h) for h in HEX_RE.findall(t) for c in commits)]
@@ -1128,8 +1013,7 @@ def check_removed(r, ssot, mentions, since):
         when = f'in {commit[:10]} ({date})' if commit else 'in uncommitted changes'
         if not itself: name = f'`{path}` (a folder)'
         elif len({ev[0] for ev in itself}) > 1: name = f'`{path}` (matches {len({ev[0] for ev in itself})} removed files; the newest is `{old}`)'
-        else:
-            name = f'`{path}`' if old == path else f'`{path}` (`{old}`)'
+        else: name = f'`{path}`' if old == path else f'`{path}` (`{old}`)'
         what = f'was moved to `{new}` {when}' if itself and new and new in present else f'was removed {when}'
         also = f" (also line {', '.join(str(n) for n, _ in places[1:])})" if len(places) > 1 else ''
         r.warn(doc, f'{name} {what}{also}', places[0][0])
@@ -1154,8 +1038,7 @@ def check_confirmed(r, readme, text, since, ssot=None, current_shards=()):
         if code == GIT_NO: return
         if code != 0:
             if 'not a git repository' in stderr: r.info(None, 'not in a git work tree; confirmed invariant changes not checked')
-            else:
-                r.unchecked.append(f'confirmed invariants: git failed ({stderr.strip() or code})')
+            else: r.unchecked.append(f'confirmed invariants: git failed ({stderr.strip() or code})')
             return
         old_readme = git_output(directory, 'cat-file', 'blob', f'{base}:./{entry}')
         if front_matter(old_readme).get('ssot_format') not in {'3', FORMAT, '5'}: return
@@ -1164,57 +1047,37 @@ def check_confirmed(r, readme, text, since, ssot=None, current_shards=()):
         old_found = invariant_tables(old_lines, old_readme)
         old_links = prose_links(old_lines, old_found[0]) if old_found else []
         if old_links:
-            git_top = top_level(directory)
-            real_readme = join(real_path(directory), entry)
-            seen_old = set()
+            git_top, real_readme, seen_old = top_level(directory), join(real_path(directory), entry), set()
             for _, target in old_links:
                 if not local_link(target): continue
                 sp, _ = resolve(readme, target)
-                if sp == readme or sp in seen_old or (not sp.lower().endswith('.md')): continue
+                if sp == readme or sp in seen_old or not sp.lower().endswith('.md'): continue
                 old_abs, _ = resolve(real_readme, target)
                 if commonpath([old_abs, git_top]) != git_top: continue
                 rel = relpath(old_abs, git_top).replace(os.sep, '/')
                 if rel.startswith('..'): continue
                 sc, se = verify(directory, f'{base}:{rel}')
                 if sc == GIT_NO: continue
-                if sc != 0:
-                    r.unchecked.append(f'confirmed invariants shard {rel}: git failed ({se.strip() or sc})')
-                    continue
+                if sc != 0: r.unchecked.append(f'confirmed invariants shard {rel}: git failed ({se.strip() or sc})'); continue
                 blob = git_output(directory, 'cat-file', 'blob', f'{base}:{rel}')
                 if register_shard(sp, ssot, blob):
                     seen_old.add(sp)
-                    _, ot = shard_tables(list(markdown_lines(blob)), blob)
-                    for ident, row in table_rows(ot, sp).items():
-                        old.setdefault(ident, row)
-    except OSError:
-        r.info(None, 'git is not available; confirmed invariant changes not checked')
-        return
-    except GitError as error:
-        r.unchecked.append(f'confirmed invariants: git failed ({error})')
-        return
+                    for ident, row in table_rows(shard_tables(list(markdown_lines(blob)), blob)[1], sp).items(): old.setdefault(ident, row)
+    except OSError: r.info(None, 'git is not available; confirmed invariant changes not checked'); return
+    except GitError as error: r.unchecked.append(f'confirmed invariants: git failed ({error})'); return
     new, when = (rule_rows(text, readme), f'since {since}' if since else 'since the last commit')
     for sp, st in current_shards:
-        _, nt = shard_tables(list(markdown_lines(st)), st)
-        for ident, row in table_rows(nt, sp).items():
-            new.setdefault(ident, row)
-
-    def comparable(cell, col):
-        if col == 2: return re.sub(r'(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\s+', lambda m: m[0] if m[1] else ' ', cell)
-        return ' '.join(cell.strip('`* ').split()).lower()
+        for ident, row in table_rows(shard_tables(list(markdown_lines(st)), st)[1], sp).items(): new.setdefault(ident, row)
+    comparable = lambda cell, col: re.sub(r'(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\s+', lambda m: m[0] if m[1] else ' ', cell) if col == 2 else ' '.join(cell.strip('`* ').split()).lower()
     approved = []
     for ident, (old_doc, _, cells) in old.items():
         if comparable(cells[4], 4) != 'confirmed': continue
-        if ident not in new:
-            r.error(old_doc, f'confirmed invariant {ident} was removed {when}; restore it (user-retired rules keep their row with status retired)')
-            continue
+        if ident not in new: r.error(old_doc, f'confirmed invariant {ident} was removed {when}; restore it (user-retired rules keep their row with status retired)'); continue
         new_doc, num, now = new[ident]
         changed = [nm for nm, at in (('kind', 1), ('rule', 2), ('status', 4)) if comparable(cells[at], at) != comparable(now[at], at)]
         if not changed: continue
-        dates = [d for d in DATE_RE.findall(now[5]) if _valid_iso_date(d)]
-        before = [d for d in DATE_RE.findall(cells[5]) if _valid_iso_date(d)]
-        if any((dates.count(d) > before.count(d) for d in dates)):
-            approved.append(ident)
-            continue
+        dates, before = [d for d in DATE_RE.findall(now[5]) if _valid_iso_date(d)], [d for d in DATE_RE.findall(cells[5]) if _valid_iso_date(d)]
+        if any(dates.count(d) > before.count(d) for d in dates): approved.append(ident); continue
         r.add('ERROR', new_doc, num, f"confirmed invariant {ident} changed its {' and '.join(changed)} {when}. Editorial corrections may cite decisions; protection changes need task/owner acceptance (memory-model section 3). With matching acceptance, keep only the authorized change and repair Source. Unknown approval dates stay unknown; capture is not approval/order. Without acceptance, restore the protection and ask the user; preserve/report conflicts. Do not revert only the register to hide owner/code conflicts; passing is not truth")
     if approved: r.info(readme, f"confirmed invariant(s) {', '.join(approved)} changed {when} with a newly dated Source; verify acceptance/scope and show the user")
 
@@ -1222,41 +1085,34 @@ BLOCK_MARK_RE = re.compile('^<!-- SSOT-(CONTEXT|SKILL):(BEGIN|END) -->$', re.M)
 F5_ENTRY_RE = re.compile(r'(?:through |本空间通过|本空间的入口为)(.+?)(?: \(`ssot_format: 5`\)|（`ssot_format: 5`）|\(`ssot_format: 5`\))|^(.+?) defines this space \(`ssot_format: 5`\)', re.M)
 
 def check_ignored(r, ssot, links, entry=None, missing=None):
-    missing = missing or []
-    links = links or []
+    missing, links = missing or [], links or []
     if not links and not missing: return
-    try:
-        top = top_level(ssot)
+    try: top = top_level(ssot)
     except (FileNotFoundError, GitError):
-        for doc, num, tgt, dest in missing:
-            r.error(doc, f'broken link: {tgt}', num, related=dest)
+        for doc, num, tgt, dest in missing: r.error(doc, f'broken link: {tgt}', num, related=dest)
         return
     @lru_cache(maxsize=None)
     def rel_in_top(path, dereference=True):
         if dereference:
             path = real_path(path)
-            if path != top and inside(path, top): return relpath(path, top).replace(os.sep, '/')
-            return None
+            return relpath(path, top).replace(os.sep, '/') if path != top and inside(path, top) else None
         parts = []
         for cur in ancestors(abspath(path)):
             if cur == top or not path.startswith(top + os.sep) and real_path(cur) == top: break
             parts.append(basename(cur))
         else: return None
-        relative = []
-        prefix = top
+        relative, prefix = [], top
         for part in reversed(parts):
-            relative.append(part)
-            prefix = join(prefix, part)
+            relative.append(part); prefix = join(prefix, part)
             if islink(prefix): break
         return '/'.join(relative) or None
     local_entries, missing_entries, unique = [], [], {}
-    for src, dst, require_rel in ((links, local_entries, True), (missing, missing_entries, False)):
+    for src, dst, req in ((links, local_entries, True), (missing, missing_entries, False)):
         for doc, num, tgt, dest in src:
-            rels = tuple(dict.fromkeys(r for r in (rel_in_top(dest, False), rel_in_top(dest, True)) if r))
-            if rels or not require_rel:
+            rels = tuple(dict.fromkeys(x for x in (rel_in_top(dest, False), rel_in_top(dest, True)) if x))
+            if rels or not req:
                 dst.append((doc, num, tgt, rels, dest))
-                for rel in rels:
-                    unique[rel] = None
+                for rel in rels: unique[rel] = None
     entry_rel = rel_in_top(entry) if GENERAL[0] and entry else None
     if entry_rel: unique[entry_rel] = None
     ignored = set()
@@ -1265,14 +1121,11 @@ def check_ignored(r, ssot, links, entry=None, missing=None):
             res = subprocess.run(['git', *GIT_SAFE, '-C', top, 'check-ignore', '-z', '--stdin'], env=GIT_ENV, input=('\x00'.join(unique) + '\x00').encode('utf-8', 'surrogateescape'), capture_output=True, check=False)
             if res.returncode == 0: ignored = set(filter(None, res.stdout.decode('utf-8', 'surrogateescape').split('\x00')))
             elif res.returncode != 1: r.unchecked.append(f'gitignored links: git check-ignore failed (exit {res.returncode})')
-        except OSError as exc:
-            r.unchecked.append(f'gitignored links: git check-ignore unavailable ({exc})')
+        except OSError as exc: r.unchecked.append(f'gitignored links: git check-ignore unavailable ({exc})')
     entry_ignored = bool(entry_rel and entry_rel in ignored)
     for doc, num, tgt, rels, dest in missing_entries:
-        if not entry_ignored and any(rel in ignored for rel in rels):
-            r.error(doc, f'broken link to gitignored path (absent in worktree/clone — track target or use plain path/receipt text): {tgt}', num, related=dest)
-        else:
-            r.error(doc, f'broken link: {tgt}', num, related=dest)
+        msg = f'broken link to gitignored path (absent in worktree/clone — track target or use plain path/receipt text): {tgt}' if not entry_ignored and any(rel in ignored for rel in rels) else f'broken link: {tgt}'
+        r.error(doc, msg, num, related=dest)
     if entry_ignored: return
     for doc, num, tgt, rels, _ in local_entries:
         if any(rel in ignored for rel in rels): r.warn(doc, f'link targets gitignored path (breaks in worktrees/clones or after cleanup): {tgt}', num)
@@ -1284,51 +1137,35 @@ def extract_managed_block(text):
         return None, False
     return norm[m[0].start():m[1].end()], m[0].group(1) == 'SKILL'
 
-def check_blocks(r, root):
+def check_blocks(r, root, extra_root=None):
     tpl_root = normpath(join(dirname(real_path(__file__)), '..', '..', '..', 'ssot-bootstrap', 'assets', 'templates'))
-
-    def entry_name(block):
-        hit = F5_ENTRY_RE.search(block)
-        return (hit[1] or hit[2]).strip() if hit else ''
-
-    def is_zh(probe):
-        if 'ssot_format: 5' in probe:
-            ent = entry_name(probe)
-            if ent: probe = probe.replace(ent, '')
-        return any(k in probe for k in ('工作流', '长期 context', '保护规则', '回读', '本空间', '建库'))
+    entry_name = lambda b: (m[1] or m[2]).strip() if (m := F5_ENTRY_RE.search(b)) else ''
+    def is_zh(p):
+        if 'ssot_format: 5' in p and (e := entry_name(p)): p = p.replace(e, '')
+        return any(k in p for k in ('工作流', '长期 context', '保护规则', '回读', '本空间', '建库'))
     checked = set()
-    for name in INSTRUCTION_FILES:
-        path = join(root, name)
-        real = real_path(path)
-        if lexists(path) and not inside(real, root):
-            r.info(path, 'managed block comparison incomplete: instruction symlink outside root')
-            continue
-        if not isfile(path) or real in checked: continue
-        checked.add(real)
-        text = read_text(path)
-        cur, legacy = extract_managed_block(text)
-        if not cur:
-            if 'SSOT-CONTEXT:' in text or 'SSOT-SKILL:' in text: r.info(path, 'invalid markers: malformed, unclosed, reversed, duplicate or mixed managed block')
-            continue
-        lang, fmt5 = 'zh' if is_zh(cur) else 'en', 'ssot_format: 5' in cur
-        tpl = 'context-adapter.md' if fmt5 else 'adapter-thin.md'
-        lt, ft = join(tpl_root, lang, tpl), join(tpl_root, tpl)
-        tpl_path = lt if isfile(lt) else ft if isfile(ft) else None
-        exp, _ = extract_managed_block(read_text(tpl_path)) if tpl_path else (None, False)
-        if not exp:
-            r.info(path, 'managed block comparison incomplete: missing or malformed template')
-            continue
-        if tpl_path == ft and ('zh' if is_zh(exp) else 'en') != lang:
-            r.info(path, f"managed block is {lang} while installed templates are {('zh' if is_zh(exp) else 'en')}; run the SSOT-CONTEXT installer with --check-block --lang {lang} to verify against {lang} templates")
-            continue
-        if fmt5:
-            entry = entry_name(cur)
-            if not entry or 'ENTRY' not in exp:
-                r.info(path, 'managed block comparison incomplete: ENTRY missing from block or template')
+    for base in (root, extra_root) if extra_root and real_path(extra_root) != real_path(root) else (root,):
+        for name in INSTRUCTION_FILES:
+            path = join(base, name); real = real_path(path)
+            if lexists(path) and not inside(real, root): r.info(path, 'managed block comparison incomplete: instruction symlink outside root'); continue
+            if not isfile(path) or real in checked: continue
+            checked.add(real); text = read_text(path); cur, legacy = extract_managed_block(text)
+            if not cur:
+                if 'SSOT-CONTEXT:' in text or 'SSOT-SKILL:' in text: r.info(path, 'invalid markers: malformed, unclosed, reversed, duplicate or mixed managed block')
                 continue
-            exp = exp.replace('ENTRY', entry)
-        if cur != exp:
-            r.info(path, f"managed block differs from installed templates{(' (legacy SSOT-SKILL markers)' if legacy else '')}; run the SSOT-CONTEXT installer with --check-block / --sync-block")
+            lang, fmt5 = 'zh' if is_zh(cur) else 'en', 'ssot_format: 5' in cur
+            tpl = 'context-adapter.md' if fmt5 else 'adapter-thin.md'
+            lt, ft = join(tpl_root, lang, tpl), join(tpl_root, tpl)
+            tp = lt if isfile(lt) else ft if isfile(ft) else None
+            exp, _ = extract_managed_block(read_text(tp)) if tp else (None, False)
+            if not exp: r.info(path, 'managed block comparison incomplete: missing or malformed template'); continue
+            if tp == ft and ('zh' if is_zh(exp) else 'en') != lang:
+                r.info(path, f"managed block is {lang} while installed templates are {('zh' if is_zh(exp) else 'en')}; run the SSOT-CONTEXT installer with --check-block --lang {lang} to verify against {lang} templates"); continue
+            if fmt5:
+                ent = entry_name(cur)
+                if not ent or 'ENTRY' not in exp: r.info(path, 'managed block comparison incomplete: ENTRY missing from block or template'); continue
+                exp = exp.replace('ENTRY', ent)
+            if cur != exp: r.info(path, f"managed block differs from installed templates{(' (legacy SSOT-SKILL markers)' if legacy else '')}; run the SSOT-CONTEXT installer with --check-block / --sync-block")
 
 def ancestors(path, stop=None):
     while True:
@@ -1405,100 +1242,103 @@ def check_codex(r, root):
 
 def review_hint(base, value):
     if value:
-        try:
-            common = git_output(base, 'merge-base', value, 'HEAD').strip()
-            return f'confirm common ancestor {common} as the catch-up start'
-        except GitError:
-            pass
-    try:
-        head = git_output(base, 'rev-parse', '--short', 'HEAD').strip()
-        return f'review through HEAD {head} before recording it'
-    except GitError:
-        return 'ask the user where catch-up should start'
+        try: return f"confirm common ancestor {git_output(base, 'merge-base', value, 'HEAD').strip()} as the catch-up start"
+        except GitError: pass
+    try: return f"review through HEAD {git_output(base, 'rev-parse', '--short', 'HEAD').strip()} before recording it"
+    except GitError: return 'ask the user where catch-up should start'
 
 def check_reviewed(r, entry, value, since=None):
     if not value: return
-    if value.startswith('<'):
-        r.warn(entry, 'reviewed_through is still the template placeholder', 1)
-        return
-    if not SHA_RE.match(value):
-        r.error(entry, f"reviewed_through '{value}' must be a commit SHA; branches and HEAD move", 1)
-        return
+    if value.startswith('<'): r.warn(entry, 'reviewed_through is still the template placeholder', 1); return
+    if not SHA_RE.match(value): r.error(entry, f"reviewed_through '{value}' must be a commit SHA; branches and HEAD move", 1); return
     base = dirname(entry)
     try:
         code, stderr = git(base, 'rev-parse', '--is-inside-work-tree')
-        if code != 0:
-            r.unchecked.append('reviewed_through: SSOT is not inside a git work tree' if 'not a git repository' in stderr else f"reviewed_through: git failed ({stderr.strip() or f'exit code {code}'})")
-            return
-        exists, _ = verify(base, f'{value}^{{commit}}')
-        ancestor = git(base, 'merge-base', '--is-ancestor', value, 'HEAD')[0] if exists == 0 else exists
-        if ancestor == GIT_NO:
-            reason = 'not an ancestor of HEAD' if exists == 0 else 'not a commit in this repository (rebased or squashed?)'
-            r.warn(entry, f'reviewed_through {value} is {reason}; {review_hint(base, value if exists == 0 else None)}', 1)
-        elif ancestor != 0: r.unchecked.append(f'reviewed_through: git failed with exit code {ancestor}')
+        if code != 0: r.unchecked.append('reviewed_through: SSOT is not inside a git work tree' if 'not a git repository' in stderr else f"reviewed_through: git failed ({stderr.strip() or f'exit code {code}'})"); return
+        ex, _ = verify(base, f'{value}^{{commit}}')
+        anc = git(base, 'merge-base', '--is-ancestor', value, 'HEAD')[0] if ex == 0 else ex
+        if anc == GIT_NO: r.warn(entry, f"reviewed_through {value} is {('not an ancestor of HEAD' if ex == 0 else 'not a commit in this repository (rebased or squashed?)')}; {review_hint(base, value if ex == 0 else None)}", 1)
+        elif anc != 0: r.unchecked.append(f'reviewed_through: git failed with exit code {anc}')
         elif not since:
             try:
-                if git_output(base, 'rev-parse', '--is-shallow-repository').strip() != 'true':
-                    behind = int(git_output(base, 'rev-list', '--count', f'{value}..HEAD').strip())
-                    if behind >= REVIEW_LAG: r.info(entry, f'reviewed_through {value} is {behind} commits behind HEAD; consider a Doctor catch-up review', 1)
-            except (GitError, ValueError):
-                pass
-    except OSError:
-        r.unchecked.append('reviewed_through: git is not available')
+                if git_output(base, 'rev-parse', '--is-shallow-repository').strip() != 'true' and (behind := int(git_output(base, 'rev-list', '--count', f'{value}..HEAD').strip())) >= REVIEW_LAG:
+                    r.info(entry, f'reviewed_through {value} is {behind} commits behind HEAD; consider a Doctor catch-up review', 1)
+            except (GitError, ValueError): pass
+    except OSError: r.unchecked.append('reviewed_through: git is not available')
 
 def git_root_at(path):
     dot = join(path, '.git')
     if not lexists(dot): return False
-    try:
-        return top_level(path) == os.path.realpath(path)
-    except FileNotFoundError:
-        return isfile(dot) or isfile(join(dot, 'HEAD'))
-    except GitError:
-        return False
+    try: return top_level(path) == os.path.realpath(path)
+    except FileNotFoundError: return isfile(dot) or isfile(join(dot, 'HEAD'))
+    except GitError: return False
 
 def repository_root(base):
-    probe = abspath(base)
-    prefix = abspath(os.sep)
+    probe, prefix = abspath(base), abspath(os.sep)
     seen = git_root_at(prefix)
     for part in probe.split(os.sep):
         if not part: continue
         prefix = join(prefix, part)
-        if islink(prefix) and seen:
-            probe = dirname(prefix)
-            break
+        if islink(prefix) and seen: probe = dirname(prefix); break
         seen |= git_root_at(prefix)
     fallback = probe if probe != base else dirname(base)
-    try:
-        return top_level(probe)
+    try: return top_level(probe)
     except GitError as error:
         if 'not a git repository' not in str(error): raise
-    except FileNotFoundError:
-        pass
+    except FileNotFoundError: pass
     return os.path.realpath(fallback)
 
 def submodules(root):
-    gm = join(root, '.gitmodules')
-    roots = set()
+    gm, roots = join(root, '.gitmodules'), set()
     if not isfile(gm): return roots
     for line in read_text(gm).splitlines():
-        match = re.match(r'^\s*path\s*=\s*(.+?)\s*$', line)
-        if match:
-            sub = normpath(join(root, match.group(1).strip('\'"')))
+        if m := re.match(r'^\s*path\s*=\s*(.+?)\s*$', line):
+            sub = normpath(join(root, m.group(1).strip('\'"')))
             if inside(sub, root) and real_path(sub) != real_path(root): roots.add(real_path(sub))
     return roots
 
 def nested_root(path):
     if not inside(path, REPO_ROOT[0]): return None
-    base = real_path(path)
+    base, root = real_path(path), real_path(REPO_ROOT[0])
     if not isdir(base): base = dirname(base)
-    root = real_path(REPO_ROOT[0])
-    for base in ancestors(base, root):
-        if base == root: break
-        if base in SUBMODULE_ROOTS or lexists(join(base, '.git')): return base
-    return None
+    return next((b for b in ancestors(base, root) if b != root and (b in SUBMODULE_ROOTS or lexists(join(b, '.git')))), None)
 
 def local(path):
     return inside(path, REPO_ROOT[0]) and nested_root(path) is None
+
+def is_ssot_entry_doc(path):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as h: fm = front_matter(h.read(4096).lstrip('\ufeff'))
+    except OSError: return False
+    return fm.get('ssot_format') in {'2', '3', FORMAT, '5'} and fm.get('ssot_tier', '').lower() != 'cold' and fm.get('ssot_register') != 'shard'
+
+def check_parent(r, entry, meta):
+    raw = meta.get('parent', '').strip()
+    if not raw: return
+    if SCHEME_RE.match(raw) or unquote(raw).startswith('/'): r.warn(entry, f"parent '{raw}' should be a relative path to a governing SSOT entry", 1); return
+    dest, _ = resolve(entry, raw)
+    if r.docs is not None and dest not in r.docs: r.info(entry, f'declared parent not read in --owners mode: {raw}', 1); return
+    if not local(dest):
+        if GENERAL[0]:
+            try: os.stat(dest)
+            except FileNotFoundError: r.error(entry, f'missing external parent entry: {raw}', 1, related=dest)
+            except OSError as exc: r.unchecked.append(f'external parent {raw}: {exc}')
+            else: r.info(entry, f'parent space outside space root (not read here): {raw}', 1)
+        else: r.info(entry, f'parent space outside repository (verify from parent): {raw}', 1)
+        return
+    if not isfile(dest): r.error(entry, f'broken parent link: {raw}', 1, related=dest); return
+    seen, cur, first = {real_path(entry)}, dest, True
+    for _ in range(16):
+        rp = real_path(cur)
+        if rp in seen: r.error(entry, f"parent cycle detected via '{raw}'", 1); return
+        seen.add(rp)
+        fm = front_matter(read_text(cur))
+        if first and fm.get('ssot_format') not in {'2', '3', FORMAT, '5'}: r.warn(entry, f"declared parent '{raw}' does not declare ssot_format in front matter", 1); return
+        first = False
+        nxt = fm.get('parent', '').strip()
+        if not nxt or SCHEME_RE.match(nxt) or unquote(nxt).startswith('/'): break
+        cur, _ = resolve(cur, nxt)
+        if r.docs is not None and cur not in r.docs or not local(cur) or not isfile(cur): break
 
 def checked_documents(ssot, entry, r, shards_set=()):
     """Default: entry/shard links are 1-hop only. Recurse only within explicit selection."""
@@ -1507,19 +1347,19 @@ def checked_documents(ssot, entry, r, shards_set=()):
     pending = [entry] if isfile(entry) and local(entry) else []
     if selected is None:
         for path in sorted(shards_set):
-            if path != entry and isfile(path) and local(path):
-                docs.add(path)
-                pending.append(path)
-    entry_links = []
+            if path != entry and isfile(path) and local(path): docs.add(path); pending.append(path)
+    entry_links, seen_child = [], set()
     while pending and docs != selected:
         doc = pending.pop()
-        for _, tgt in link_targets(read_text(doc)):
+        for num, tgt in link_targets(read_text(doc)):
             if not local_link(tgt): continue
             path, _ = resolve(doc, tgt)
-            if selected is not None and doc == entry and path != doc and path.lower().endswith('.md') and inside(path, REPO_ROOT[0]):
-                entry_links.append(relpath(path, ssot))
+            if selected is not None and doc == entry and path != doc and path.lower().endswith('.md') and inside(path, REPO_ROOT[0]): entry_links.append(relpath(path, ssot))
             if path in docs or selected is not None and path not in selected: continue
             if path.lower().endswith('.md') and local(path) and isfile(path):
+                if selected is None and path != entry and path not in shards_set and (GENERAL[0] or not inside(path, ssot)) and is_ssot_entry_doc(path):
+                    if real_path(path) not in seen_child: seen_child.add(real_path(path)); r.child_routes.append((doc, num, tgt))
+                    continue
                 docs.add(path)
                 if selected is not None: pending.append(path)
     if selected is not None:
@@ -1552,22 +1392,14 @@ def ledgers(base):
         if os.path.exists(path): yield path
 
 def main(argv):
-    if argv[1:] in (['-h'], ['--help']):
-        print((__doc__ or '').strip())
-        return 0
+    if argv[1:] in (['-h'], ['--help']): print((__doc__ or '').strip()); return 0
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument('entry', nargs='?', default='SSOT')
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--since')
-    mode.add_argument('--owners', nargs='*')
-    parser.add_argument('--space-root')
-    parser.add_argument('--sections', action='store_true')
-    parser.add_argument('--json', action='store_true')
-    args = parser.parse_args(argv[1:])
-    since = args.since
+    mode = parser.add_mutually_exclusive_group(); mode.add_argument('--since'); mode.add_argument('--owners', nargs='*')
+    parser.add_argument('--space-root'); parser.add_argument('--sections', action='store_true'); parser.add_argument('--json', action='store_true')
+    args = parser.parse_args(argv[1:]); since = args.since
     if since == '' or since and since.startswith('-'): parser.error('--since requires a commit')
-    selected = abspath(args.entry)
-    named_entry, scoped = isfile(selected), args.owners is not None
+    selected = abspath(args.entry); named_entry, scoped = isfile(selected), args.owners is not None
     if scoped and not named_entry: parser.error('--owners requires an explicit entry file')
     space_root = None
     if args.space_root is not None:
@@ -1576,25 +1408,18 @@ def main(argv):
         if not args.space_root or not isdir(space_root) or not inside(selected, space_root): parser.error('--space-root must be a directory containing the entry')
     ssot = dirname(selected) if named_entry else selected
     if not isdir(ssot):
-        message = f'ERROR no SSOT directory at {ssot}'
-        print(json.dumps({'status': 'FAIL', 'errors': 1, 'warnings': 0, 'infos': 0, 'unchecked': [], 'compactions': [], 'findings': [message], 'sections': {}}) if args.json else message)
+        msg = f'ERROR no SSOT directory at {ssot}'
+        print(json.dumps({'status': 'FAIL', 'errors': 1, 'warnings': 0, 'infos': 0, 'unchecked': [], 'compactions': [], 'findings': [msg], 'sections': {}}) if args.json else msg)
         return 2
     docs = None
     if scoped:
-        docs = {abspath(join(ssot, name)) for name in args.owners} | {selected}
-        entry_dir = os.path.realpath(ssot)
+        docs, entry_dir = {abspath(join(ssot, name)) for name in args.owners} | {selected}, os.path.realpath(ssot)
         if os.path.realpath(selected) != join(entry_dir, basename(selected)): parser.error('select the entry file by its actual path')
-    anchors.cache_clear()
-    real_path.cache_clear()
-    UNDECODABLE.clear()
-    SUBMODULE_ROOTS.clear()
+    anchors.cache_clear(); real_path.cache_clear(); UNDECODABLE.clear(); SUBMODULE_ROOTS.clear()
     r = Report(ssot, docs, args.sections, args.json)
-    REPO_ROOT[0] = space_root or repository_root(ssot)
-    SUBMODULE_ROOTS.update(submodules(REPO_ROOT[0]))
+    REPO_ROOT[0] = space_root or repository_root(ssot); SUBMODULE_ROOTS.update(submodules(REPO_ROOT[0]))
     entry = selected if named_entry else join(ssot, 'README.md')
-    GENERAL[0] = False
-    legacy, shards, cold_set, text, meta = False, [], set(), None, None
-    f5_root = space_root or real_path(ssot)
+    GENERAL[0], legacy, shards, cold_set, text, meta, f5_root = False, False, [], set(), None, None, space_root or real_path(ssot)
     if named_entry and isfile(entry) and inside(entry, f5_root):
         text = read_text(entry); meta = front_matter(text)
         if meta.get('ssot_format') == '5': GENERAL[0], REPO_ROOT[0] = True, f5_root
@@ -1608,77 +1433,55 @@ def main(argv):
         if GENERAL[0]:
             REPO_ROOT[0] = f5_root
             if not scoped: r.info(entry, 'format 5: selected entry and direct local owners; external routes are not read')
-        f4_readme = scoped and meta.get('ssot_format') == FORMAT and basename(entry) == 'README.md'
-        if named_entry and not (GENERAL[0] or f4_readme):
-            r.error(entry, 'a named entry file requires ssot_format: 5 or a format-4 README with --owners; otherwise pass the SSOT directory', 1)
-            return r.finish(entry)
+        if named_entry and not (GENERAL[0] or scoped and meta.get('ssot_format') == FORMAT and basename(entry) == 'README.md'):
+            r.error(entry, 'a named entry file requires ssot_format: 5 or a format-4 README with --owners; otherwise pass the SSOT directory', 1); return r.finish(entry)
         if scoped:
             names = []
             for path in sorted(docs):
                 rel = relpath(path, ssot)
-                if not inside(path, REPO_ROOT[0]) or real_path(path) != normpath(join(entry_dir, rel)):
-                    parser.error(f'select a file inside the repository or space by its actual path: {rel}')
+                if not inside(path, REPO_ROOT[0]) or real_path(path) != normpath(join(entry_dir, rel)): parser.error(f'select a file inside the repository or space by its actual path: {rel}')
                 names.append(rel)
             r.info(entry, f"selected files: {', '.join(names)}. Other link targets and Git history excluded")
         if meta.get('ssot_format') in {FORMAT, '5'}:
             if not meta.get('language'): r.error(entry, 'front matter needs `language:` (for example en or zh-CN)', 1)
             shards, cold_set = check_invariants(r, entry, text, ssot)
-            if not scoped:
-                check_confirmed(r, entry, text, since, ssot, shards)
-                check_reviewed(r, entry, meta.get('reviewed_through'), since)
+            check_parent(r, entry, meta)
+            if not scoped: check_confirmed(r, entry, text, since, ssot, shards); check_reviewed(r, entry, meta.get('reviewed_through'), since)
             if not GENERAL[0] and not scoped:
-                for path in ledgers(ssot):
-                    r.warn(path, 'v2 ledger left after migration; extract anything still valid, then remove it')
+                for path in ledgers(ssot): r.warn(path, 'v2 ledger left after migration; extract anything still valid, then remove it')
         elif meta.get('ssot_format') in {'2', '3'} or 'ssot_format' not in meta and any(ledgers(ssot)):
-            legacy = True
-            r.info(entry, f"v{meta.get('ssot_format', '2')} layout; use ssot-bootstrap to migrate to format 4")
-            r.unchecked.append('legacy SSOT requires migration; format 4 ownership was not checked')
-        else:
-            r.error(entry, 'front matter needs supported `ssot_format: 4` or `ssot_format: 5`; unknown format: identify/upgrade its writer; do not downgrade data', 1)
+            legacy = True; r.info(entry, f"v{meta.get('ssot_format', '2')} layout; use ssot-bootstrap to migrate to format 4"); r.unchecked.append('legacy SSOT requires migration; format 4 ownership was not checked')
+        else: r.error(entry, 'front matter needs supported `ssot_format: 4` or `ssot_format: 5`; unknown format: identify/upgrade its writer; do not downgrade data', 1)
     checkpoint = join(ssot, 'BOOTSTRAP.md')
     if not GENERAL[0] and not scoped and isfile(checkpoint): r.info(checkpoint, 'bootstrap is unfinished; continue it with ssot-bootstrap')
-    shards_set = {path for path, _ in shards}
-    doc_cache = dict(shards)
+    shards_set, doc_cache = {path for path, _ in shards}, dict(shards)
     if text is not None: doc_cache[entry] = text
     mentions, links, missing = [], [] if not scoped else None, [] if not scoped else None
     for doc in checked_documents(ssot, entry, r, shards_set):
-        if not local(doc):
-            r.error(doc, 'document leaves the repository (possibly through a symlink)')
-            continue
-        text = doc_cache[doc] if doc in doc_cache else read_text(doc)
-        md = list(markdown_lines(text))
-        sections = document_sections(text, md)
-        if sections: r.sections[relpath(doc, r.root)] = sections
-        if doc != entry and doc not in shards_set and not scoped and not legacy and register_shard(doc, ssot, text):
-            r.error(doc, f'unlinked invariants shard is not linked under ## Invariants in {basename(entry)}')
+        if not local(doc): r.error(doc, 'document leaves the repository (possibly through a symlink)'); continue
+        text = doc_cache[doc] if doc in doc_cache else read_text(doc); md = list(markdown_lines(text))
+        if (sections := document_sections(text, md)): r.sections[relpath(doc, r.root)] = sections
+        if doc != entry and doc not in shards_set and not scoped and not legacy and register_shard(doc, ssot, text): r.error(doc, f'unlinked invariants shard is not linked under ## Invariants in {basename(entry)}')
         cold_info = check_bloat(r, doc, entry, ssot, text, shards_set, cold_set, md) if not legacy else None
         if cold_info != 'cold':
             c_start, c_inv = cold_info if isinstance(cold_info, tuple) else (None, ())
             mentions.extend((doc, *hit) for hit in path_mentions(ssot, doc, text, c_start, c_inv, md))
-        for num, tgt in link_targets(text, md):
-            check_link(r, doc, num, tgt, links, missing)
-        wrapped = list(hard_wrapped_paragraphs(text, md))
-        if wrapped and not legacy:
-            lines = ', '.join(str(n) for n in wrapped[:5]) + (', ...' if len(wrapped) > 5 else '')
-            r.warn(doc, f'{len(wrapped)} paragraph(s) are broken across short lines (lines {lines}); write each paragraph/list item as one line; let the editor wrap', wrapped[0])
+        for num, tgt in link_targets(text, md): check_link(r, doc, num, tgt, links, missing)
+        if not legacy and (wrapped := list(hard_wrapped_paragraphs(text, md))):
+            r.warn(doc, f"{len(wrapped)} paragraph(s) are broken across short lines (lines {', '.join(str(n) for n in wrapped[:5]) + (', ...' if len(wrapped) > 5 else '')}); write each paragraph/list item as one line; let the editor wrap", wrapped[0])
     if not scoped:
-        check_ignored(r, ssot, links, entry, missing)
-        check_removed(r, ssot, mentions, since)
+        check_ignored(r, ssot, links, entry, missing); check_removed(r, ssot, mentions, since)
         if not legacy:
-            check_blocks(r, REPO_ROOT[0])
-            check_codex(r, REPO_ROOT[0])
-    for path in sorted(UNDECODABLE):
-        r.warn(path, 'not valid UTF-8; undecodable bytes were replaced while checking')
-    surface = entry if GENERAL[0] else ssot
-    touched = None
+            sub = real_path(dirname(ssot)) if not GENERAL[0] and inside(dirname(ssot), REPO_ROOT[0]) else None
+            check_blocks(r, REPO_ROOT[0], sub); check_codex(r, REPO_ROOT[0])
+    for path in sorted(UNDECODABLE): r.warn(path, 'not valid UTF-8; undecodable bytes were replaced while checking')
+    surface, touched = entry if GENERAL[0] else ssot, None
     if since and r.errors:
         try:
-            top = top_level(REPO_ROOT[0])
-            if top:
+            if (top := top_level(REPO_ROOT[0])):
                 parts = git_output(top, 'diff', '-z', '--name-only', since), git_output(top, 'diff', '--cached', '-z', '--name-only', since), git_output(top, 'ls-files', '-z', '--others', '--exclude-standard')
                 touched = {real_path(join(top, n)) for out in parts for n in out.split('\x00') if n}
-        except (GitError, FileNotFoundError):
-            pass
+        except (GitError, FileNotFoundError): pass
     return r.finish(surface + ' (selected files only)' if scoped else surface, since=since, touched=touched)
 if __name__ == '__main__':
     try:

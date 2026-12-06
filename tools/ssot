@@ -10,6 +10,7 @@ import sys
 TOOLS = Path(__file__).resolve().parent
 COMMANDS = {
     'check': ('../skills/ssot-doctor/assets/scripts/ssot-check.py', 'read', 'Check context structure'),
+    'layers': ('ssot-layers.py', 'read', 'Map nested SSOT spaces, active chains, and cross-layer checks'),
     'search': ('ssot-search.py', 'read; optional cache', 'Rank Markdown owner passages'),
     'impact': ('ssot-impact.py', 'read', 'Trace a path, symbol or invariant'),
     'backlinks': ('ssot-backlinks.py', 'read', 'Find explicit incoming Markdown links'),
@@ -25,12 +26,17 @@ def sync_blocks(argv, as_json):
     p = argparse.ArgumentParser(prog='ssot sync-blocks', allow_abbrev=False)
     p.add_argument('--check', action='store_true', help='check without updating')
     p.add_argument('--file', metavar='FILE', help='select one marked file')
+    p.add_argument('--recursive', action='store_true', help='also traverse nested Git repositories')
     p.add_argument('--json', action='store_true', help='report installer status, stdout and stderr')
     args = p.parse_args(argv)
+    if args.recursive and args.file is not None:
+        p.error('--recursive cannot be combined with --file')
     flag = '--check' if args.check else '--sync'
     cmd = ['bash', str(TOOLS.parent / 'install.sh')]
     if args.file is None:
         cmd.append(flag + '-all')
+        if args.recursive:
+            cmd.append('--recursive')
     else:
         # Keep leading dashes literal for the installer's basename/dirname calls.
         filename = './' + args.file if args.file.startswith('-') else args.file
@@ -77,6 +83,9 @@ def main(argv):
     os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
     if command == 'sync-blocks':
         return sync_blocks(args + literal, as_json)
+    if command == 'check' and ('--recursive' in args or '--all' in args):
+        args = ['--check'] + [x for x in args if x not in ('--recursive', '--all')]
+        command = 'layers'
     backend = TOOLS / COMMANDS[command][0]
     if command == 'check' and not backend.is_file() and os.environ.get('SSOT_SKILLS_DIR'):
         backend = Path(os.environ['SSOT_SKILLS_DIR']) / 'ssot-doctor/assets/scripts/ssot-check.py'

@@ -311,7 +311,7 @@ def survey(root, max_commits):
             if base.lower().endswith('.md'):
                 text = read(path)
                 docs.append({'path': path, 'bytes': size, 'chars': len(text), 'lines': len(text.splitlines()), 'headings': headings(text), 'is_cold': bool(re.search(r'(?:^|/)(?:decisions|archive|history)/|-(?:history|archive)\.md$', path, re.I) or meta(text, 'ssot_tier') == 'cold'), 'has_managed_block': 'SSOT-CONTEXT:BEGIN' in text})
-                if re.fullmatch(r'\.[^/]+/skills/[^/]+/SKILL\.md', path):
+                if re.fullmatch(r'(?:.+/)?\.[^/]+/skills/[^/]+/SKILL\.md', path):
                     nm = path.split('/')[-2]
                     skills.append({'path': path, 'name': meta(text, 'name') or nm, 'description': meta(text, 'description') or '', 'bytes': size, 'classification': 'managed_ssot' if nm in MANAGED else 'repo_local_project_skill'})
             if base in ('AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md'):
@@ -365,7 +365,18 @@ def survey(root, max_commits):
         except (OSError, subprocess.TimeoutExpired):
             tree.gaps.append({'path': '.git', 'reason': 'git unavailable'})
         existing = [p for p in ('SSOT/README.md', 'CONTEXT.md') if p in files]
-        data = {'schema_version': 1, 'repo_root_name': Path(os.path.abspath(root)).name, 'is_git_repo': is_git, 'head_sha': head, 'existing_ssot': {'exists': bool(existing), 'paths': existing, 'ssot_format': next((meta(read(p), 'ssot_format') for p in existing if meta(read(p), 'ssot_format')), None)}, 'documents': docs, 'ci_and_commands': sorted(cmds, key=lambda c: (c['source_file'], c['name'], c['command'])), 'hidden_skills': skills, 'codex_instruction_chain': {'project_doc_max_bytes': 32768, 'instructions': instructions, 'chains': chains, 'any_exceeds_limit': any(c['exceeds_limit'] for c in chains), 'note': 'Conservative combined AGENTS/override/CLAUDE inventory; agent-specific precedence may select fewer files.'}, 'protection_candidates': {'by_module': dict(sorted(candidates.items())), 'test_guards': guards}, 'skipped_or_unreadable': sorted(tree.gaps, key=lambda g: (g['path'], g['reason']))}
+        spaces = []
+        for doc in docs:
+            p = doc['path']
+            if doc['is_cold'] or '/invariants/' in f'/{p}':
+                continue
+            txt = read(p)
+            fmt = meta(txt, 'ssot_format')
+            if fmt in ('2', '3', '4', '5') and meta(txt, 'ssot_register') != 'shard':
+                parts = p.split('/')
+                scope_dir = ('/'.join(parts[:-2]) or '.') if len(parts) >= 2 and parts[-1].lower() == 'readme.md' and parts[-2] == 'SSOT' else (p.rsplit('/', 1)[0] if '/' in p else '.')
+                spaces.append({'entry': p, 'scope_dir': scope_dir, 'ssot_format': fmt, 'parent': meta(txt, 'parent')})
+        data = {'schema_version': 1, 'repo_root_name': Path(os.path.abspath(root)).name, 'is_git_repo': is_git, 'head_sha': head, 'existing_ssot': {'exists': bool(existing or spaces), 'paths': existing, 'ssot_format': next((meta(read(p), 'ssot_format') for p in existing if meta(read(p), 'ssot_format')), spaces[0]['ssot_format'] if spaces else None), 'spaces': spaces}, 'documents': docs, 'ci_and_commands': sorted(cmds, key=lambda c: (c['source_file'], c['name'], c['command'])), 'hidden_skills': skills, 'codex_instruction_chain': {'project_doc_max_bytes': 32768, 'instructions': instructions, 'chains': chains, 'any_exceeds_limit': any(c['exceeds_limit'] for c in chains), 'note': 'Conservative combined AGENTS/override/CLAUDE inventory; agent-specific precedence may select fewer files.'}, 'protection_candidates': {'by_module': dict(sorted(candidates.items())), 'test_guards': guards}, 'skipped_or_unreadable': sorted(tree.gaps, key=lambda g: (g['path'], g['reason']))}
         return data
     finally:
         tree.close()

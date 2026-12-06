@@ -66,6 +66,7 @@ ARG_REF=""
 ARG_ALLOW_MIRROR=0
 ARG_LEGACY_SHIMS=0
 ARG_NO_TOOLS=0
+ARG_RECURSIVE=0
 ARG_BLOCK_FILE=""
 ARG_ENTRY=""
 SOURCE_DIR="${SOURCE_DIR:-}"
@@ -207,6 +208,7 @@ t() {
       UPGRADE_V4_NOTE) echo "SSOT-CONTEXT 2.x / 3.x 现在替换为当前 bundle：旧 v2 / v3 SSOT 在经用户同意迁移前对 Agent 只读。安装技能不迁移项目文档；保留知识、规则状态与原有路径，迁移到开发 format 4 前将全部写入端升级为支持它的版本（4.0+）。已有开发 format 4 不需要转换为 5。迁移说明：https://github.com/huangpufan/SSOT-CONTEXT/blob/main/INSTALL.md#upgrading-from-2x-or-3x-to-40 。" ;;
       PROJECT_NOTE) echo "项目级安装仅在 Agent 在该项目根启动时生效。" ;;
       NESTED_PROJECT_WARN) echo "当前在 Git 仓库子目录执行 --scope project 安装：从仓库根目录启动的会话不会发现该子目录的项目级技能。建议在 Git 根目录安装，或改用 --scope global。" ;;
+      PARENT_NESTED_GIT_WARN) echo "检测到当前目录下存在嵌套子 Git 仓库：直接从子仓库根目录启动的会话不会继承本目录的项目级技能。建议使用 --scope global，或在已授权的子仓库根也执行安装。" ;;
       ALSO_GLOBAL_HINT) echo "如需同时全局安装，重新跑命令并追加 --scope global。" ;;
       WIRE_HEADER) echo "下一步：让 Agent 将这段触发指令合并到本仓库的指令文件" ;;
       WIRE_TARGET_HINT) echo "目标文件：AGENTS.md / CLAUDE.md / .cursor/rules/ssot.mdc / .cursorrules / GEMINI.md / 等（按你用的 Agent 选）" ;;
@@ -250,6 +252,7 @@ t() {
       UPGRADE_V4_NOTE) echo "SSOT-CONTEXT 2.x / 3.x is now replaced by the current bundle: repositories with a v2 or v3 SSOT are read-only for agents until migrated with user agreement. Installing skills does not migrate documents; preserve knowledge, rule statuses and owner paths. Before migration to development format 4, upgrade writers to a supporting bundle (4.0+). Existing development format 4 needs no conversion to 5. Migration: https://github.com/huangpufan/SSOT-CONTEXT/blob/main/INSTALL.md#upgrading-from-2x-or-3x-to-40 ." ;;
       PROJECT_NOTE) echo "Project installs apply only when the Agent starts in this project root." ;;
       NESTED_PROJECT_WARN) echo "Installing --scope project in a Git subdirectory: sessions launched from the repository root will miss these project skills. Prefer installing at the Git root or with --scope global." ;;
+      PARENT_NESTED_GIT_WARN) echo "Detected nested child Git repo(s) below this directory: sessions launched directly inside a child repo will not discover project skills installed only here. Use --scope global or install in each authorized child root." ;;
       ALSO_GLOBAL_HINT) echo "To also install globally, re-run with --scope global appended." ;;
       WIRE_HEADER) echo "Next: ask your Agent to merge this trigger block into this repo's instructions" ;;
       WIRE_TARGET_HINT) echo "Target file: AGENTS.md / CLAUDE.md / .cursor/rules/ssot.mdc / .cursorrules / GEMINI.md / etc. (whichever your agent uses)" ;;
@@ -1901,9 +1904,91 @@ run_project_blocks() {
   if [[ "$MODE" == "check-all" ]]; then check_project_skills || failed=1; fi
 
   local -A seen=()
+  local -a candidates=() skipped_nested=()
   for file in "${BLOCK_INSTRUCTION_FILES[@]}" * .[!.]* ..?* .cursor/rules/*.mdc .windsurf/rules/*.md; do
     [[ -f "$file" && -z "${seen[$file]+x}" ]] || continue
     seen[$file]=1
+    candidates+=("$file")
+  done
+  if command -v python3 >/dev/null 2>&1; then
+    local entry_rec kind rel_p
+    while IFS= read -r -d '' entry_rec; do
+      kind="${entry_rec%%:*}"
+      rel_p="${entry_rec#*:}"
+      if [[ "$kind" == "N" ]]; then
+        skipped_nested+=("$rel_p")
+      elif [[ -f "$rel_p" && -z "${seen[$rel_p]+x}" ]]; then
+        seen[$rel_p]=1
+        candidates+=("$rel_p")
+      fi
+    done < <(python3 -B - "$project_root" "$ARG_RECURSIVE" <<'PY'
+import os, re, sys
+
+root, rec = sys.argv[1], sys.argv[2] == "1"
+skip = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", ".ssot-work", "restricted", ".ssh", ".aws", ".gnupg"}
+cold_dirs = {"decisions", "archive", "archives", "history", "历史记录"}
+cold_zh = ("决策历史", "历史记录", "历史归档")
+names_top = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".windsurfrules"}
+mark_re = re.compile(rb"^<!-- SSOT-(?:CONTEXT|SKILL):BEGIN -->\r?$", re.M)
+
+def is_cold(d):
+    low = d.lower()
+    return low in cold_dirs or low.endswith("归档") or any(t in low for t in cold_zh)
+
+def has_marker(path):
+    try:
+        with open(path, "rb") as fh:
+            return bool(mark_re.search(fh.read(262144)))
+    except OSError:
+        return False
+
+def emit(prefix, rel):
+    sys.stdout.buffer.write(f"{prefix}:{rel}\0".encode("utf-8", "surrogateescape"))
+
+for cur, subs, files in os.walk(root):
+    rel_dir = os.path.relpath(cur, root)
+    if rel_dir != ".":
+        rel_posix = rel_dir.replace(os.sep, "/")
+        is_nested_git = os.path.lexists(os.path.join(cur, ".git"))
+        if is_nested_git and not rec:
+            subs[:] = []
+            for nm in sorted(names_top):
+                p = os.path.join(cur, nm)
+                if nm in files and not os.path.islink(p) and has_marker(p):
+                    emit("N", f"{rel_posix}/{nm}")
+                    break
+            continue
+        for nm in sorted(files):
+            if nm in names_top:
+                p = os.path.join(cur, nm)
+                if not os.path.islink(p):
+                    emit("F", f"{rel_posix}/{nm}")
+        for sub_rel, ext in ((".cursor/rules", ".mdc"), (".windsurf/rules", ".md")):
+            rdir = os.path.join(cur, sub_rel)
+            if os.path.isdir(rdir) and not os.path.islink(rdir):
+                try:
+                    for nm in sorted(os.listdir(rdir)):
+                        p = os.path.join(rdir, nm)
+                        if nm.endswith(ext) and os.path.isfile(p) and not os.path.islink(p):
+                            emit("F", f"{rel_posix}/{sub_rel}/{nm}")
+                except OSError:
+                    pass
+        gh = os.path.join(cur, ".github", "copilot-instructions.md")
+        if os.path.isfile(gh) and not os.path.islink(gh):
+            emit("F", f"{rel_posix}/.github/copilot-instructions.md")
+    kept = []
+    for s in sorted(subs):
+        if s in skip or is_cold(s) or s.startswith("."):
+            continue
+        sp = os.path.join(cur, s)
+        if os.path.islink(sp):
+            continue
+        kept.append(s)
+    subs[:] = kept
+PY
+    )
+  fi
+  for file in "${candidates[@]+"${candidates[@]}"}"; do
     ARG_BLOCK_FILE="./$file"
     if LC_ALL=C grep -IEq $'^<!-- SSOT-(CONTEXT|SKILL):BEGIN -->\r?$' "$ARG_BLOCK_FILE"; then
       count=$((count + 1))
@@ -1920,6 +2005,9 @@ run_project_blocks() {
       run_sync_block
     fi
   done
+  if (( ${#skipped_nested[@]} > 0 )); then
+    info "skipped ${#skipped_nested[@]} nested Git repo(s) with SSOT blocks (${skipped_nested[*]:0:3}); pass --recursive or run inside each authorized child repo"
+  fi
   info "$count marked instruction file(s) found in $project_root"
   return "$failed"
 }
@@ -1983,7 +2071,7 @@ tools_dir_is_owned() {
 stage_tools() {
   local source="$SOURCE_DIR/tools" dest="$INSTALL_STAGE/ssot-tools" file
   mkdir "$dest"
-  for file in ssot ssot-{search,backlinks,impact,drift-scan,shard,survey,merge-driver,session-audit}.py; do
+  for file in ssot ssot-{layers,search,backlinks,impact,drift-scan,shard,survey,merge-driver,session-audit}.py; do
     cp "$source/$file" "$dest/"
   done
   for file in ssot-{precommit,claude-hook,codex-hook,hook-common}.sh; do
@@ -2458,8 +2546,9 @@ OPTIONS:
   --upgrade                 Re-install detected locations; respects --agent/--scope
   --check-block <file>      Check whether the SSOT-CONTEXT marked block in <file> is current (read-only)
   --sync-block <file>       Update only the SSOT-CONTEXT marked block in <file>; leave other lines intact
-  --check-all               Check project host skill versions and marked instruction files from the current directory
+  --check-all               Check project host skill versions and marked instruction files (including nested subdirectories)
   --sync-all                Refresh those blocks in place, preserving each file's format, entry and language
+  --recursive               With --check-all or --sync-all, also traverse into nested Git repositories under cwd
   --entry <path>            Explicit format-5 entry path for --check-block / --sync-block
   --list-agents             Print supported agents (KEY / NAME / DETECT / PATH)
   --ui-lang <en|zh>         Installer UI language (default: auto from $LANG)
@@ -2547,6 +2636,8 @@ parse_args() {
         MODE="upgrade"; shift ;;
       --check-all|--sync-all)
         MODE="${1#--}"; shift ;;
+      --recursive)
+        ARG_RECURSIVE=1; shift ;;
       --check-block)
         [[ $# -ge 2 ]] || die "--check-block requires a file path"
         MODE="check-block"; ARG_BLOCK_FILE="$2"; shift 2 ;;
@@ -2611,6 +2702,9 @@ parse_args() {
     ARG_YES=1
   fi
 
+  if [[ "$ARG_RECURSIVE" -eq 1 && "$MODE" != "check-all" && "$MODE" != "sync-all" ]]; then
+    die "--recursive is only valid with --check-all or --sync-all"
+  fi
   # Validate scope / lang values if present
   if [[ -n "$ARG_SCOPE" ]]; then
     case "$ARG_SCOPE" in
@@ -2804,6 +2898,34 @@ run_install() {
         echo ""
         warn "$(t NESTED_PROJECT_WARN) (git root: ${top_phys})"
       fi
+    fi
+  fi
+  if [[ "$scope" == "project" ]] && command -v python3 >/dev/null 2>&1; then
+    local nested_kids=""
+    nested_kids="$(python3 -B - "$PWD" <<'PY'
+import os, sys
+root = os.path.realpath(sys.argv[1])
+skip = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", ".ssot-work", "restricted"}
+found = []
+for cur, subs, files in os.walk(root):
+    rel = os.path.relpath(cur, root)
+    depth = 0 if rel == "." else rel.count(os.sep) + 1
+    if rel != "." and os.path.lexists(os.path.join(cur, ".git")):
+        if os.path.isdir(os.path.join(cur, "SSOT")) or "AGENTS.md" in files or "CLAUDE.md" in files:
+            found.append(rel.replace(os.sep, "/"))
+        subs[:] = []
+        continue
+    if depth >= 3:
+        subs[:] = []
+        continue
+    subs[:] = [s for s in sorted(subs) if s not in skip and not s.startswith(".") and not os.path.islink(os.path.join(cur, s))]
+if found:
+    print(", ".join(found[:3]) + (f", +{len(found)-3} more" if len(found) > 3 else ""))
+PY
+    )"
+    if [[ -n "$nested_kids" ]]; then
+      echo ""
+      warn "$(t PARENT_NESTED_GIT_WARN) (${nested_kids})"
     fi
   fi
   print_wire_block "$lang"

@@ -38,6 +38,7 @@ class Cli(unittest.TestCase):
         (self.work / 'doc.md').write_text('Status')
         (self.work / 'log.jsonl').write_text('')
         cases = [('check', ROOT / 'skills/ssot-doctor/assets/scripts/ssot-check.py', ['CONTEXT.md']),
+                 ('layers', TOOLS / 'ssot-layers.py', ['.']),
                  ('search', TOOLS / 'ssot-search.py', ['Status']),
                  ('impact', TOOLS / 'ssot-impact.py', ['--symbol', 'absent']),
                  ('drift', TOOLS / 'ssot-drift-scan.py', ['--commands-only']),
@@ -69,7 +70,7 @@ class Cli(unittest.TestCase):
         (self.work / 'owner.md').write_text('# Rules\nDispatchToken\n')
         (self.work / 'log.jsonl').write_text('')
         self.env['SSOT_SKILLS_DIR'] = str(self.root / 'absent')
-        for args in [('--help',), ('check', entry.name), ('search', 'DispatchToken'),
+        for args in [('--help',), ('check', entry.name), ('layers',), ('search', 'DispatchToken'),
                      ('impact', '--path', 'owner.md'), ('drift', '--commands-only', '--entry', entry.name),
                      ('backlinks', '--source', entry.name, 'owner.md'), ('survey', '.'),
                      ('shard', entry.name, '--by-owner'), ('audit', '--host', 'codex', 'log.jsonl')]:
@@ -98,7 +99,7 @@ class Cli(unittest.TestCase):
     def test_catalog_and_help(self):
         names = json.loads(self.hub('--json', '--help').stdout)
         self.assertEqual(names['schema'], 1)
-        self.assertEqual(set(names['commands']), {'audit', 'check', 'shard', 'impact', 'backlinks',
+        self.assertEqual(set(names['commands']), {'audit', 'check', 'layers', 'shard', 'impact', 'backlinks',
                                                  'drift', 'sync-blocks', 'survey', 'search'})
         for name in names['commands']:
             with self.subTest(name=name):

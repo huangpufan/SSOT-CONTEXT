@@ -41,10 +41,12 @@ ssot_resolve_path() (
 )
 
 ssot_hook_check() {
-  local original root target resolved tracked=0 head=0 status_file entry xy path old checker cand output rc line count
-  local -a dirty=() candidates=() args=()
+  local original root target resolved tracked=0 head=0 status_file entry xy path old checker cand output rc line count orig_rel explicit_dir=0 cur_d cand_t t_entry
+  local -a dirty=() candidates=() args=() targets=() entries=() all_dirty_paths=()
+  local -A seen_t=()
   HOOK_REASON="" HOOK_ENTRY="" HOOK_DIRTY=""
   original="$(pwd -P)"
+  [[ -z "${SSOT_DIR:-}" ]] || explicit_dir=1
   if [[ -n "${SSOT_CHECKER:-}" && "$SSOT_CHECKER" != /* ]]; then
     SSOT_CHECKER="$original/$SSOT_CHECKER"
   fi
@@ -56,36 +58,66 @@ ssot_hook_check() {
   if command -v git >/dev/null 2>&1 && root_candidate="$(git rev-parse --show-toplevel 2>/dev/null)" && [[ -d "$root_candidate" ]]; then
     root="$(cd "$root_candidate" && pwd -P)"; IN_GIT=1
   fi
+  if [[ "$original" == "$root" ]]; then orig_rel=.
+  elif [[ "$original" == "$root/"* ]]; then orig_rel="${original#"$root"/}"
+  else orig_rel=.
+  fi
   cd "$root" || return 0
-  target="${SSOT_DIR:-SSOT}"
-  resolved="$(ssot_resolve_path "$target" physical)" || { HOOK_REASON='Cannot resolve SSOT target'; return 2; }
-  if [[ "$resolved" != "$root" && "$resolved" != "$root/"* ]]; then
-    HOOK_REASON="SSOT target is outside workspace root: $target"; return 2
-  fi
-  # Keep the lexical name for Git, including when the target is a symlink.
-  target="$(ssot_resolve_path "$target" lexical)" || { HOOK_REASON='Cannot resolve SSOT target'; return 2; }
-  if [[ "$target" != "$root" && "$target" != "$root/"* ]]; then
-    HOOK_REASON="SSOT target is outside workspace root: $target"; return 2
-  fi
-  target="${target#"$root"/}"; [[ "$target" != "$root" ]] || target=.
   if [[ "$IN_GIT" == 1 ]]; then
     git rev-parse --verify --quiet HEAD >/dev/null 2>&1 && head=1
-    if git ls-files --error-unmatch -- "$target" >/dev/null 2>&1 || { [[ "$head" == 1 ]] && git cat-file -e "HEAD:$target" 2>/dev/null; }; then tracked=1; fi
   fi
-  if [[ -d "$target" ]]; then
-    HOOK_ENTRY="$target/README.md"
-    resolved="$(ssot_resolve_path "$HOOK_ENTRY" physical)" || { HOOK_REASON='Cannot resolve SSOT entry'; return 2; }
-    if [[ "$resolved" != "$root" && "$resolved" != "$root/"* ]]; then HOOK_REASON="SSOT entry is outside workspace root: $HOOK_ENTRY"; return 2; fi
-    if [[ ! -f "$HOOK_ENTRY" ]]; then
-      if [[ "$IN_GIT" == 1 ]] && { git ls-files --error-unmatch -- "$HOOK_ENTRY" >/dev/null 2>&1 || { [[ "$head" == 1 ]] && git cat-file -e "HEAD:$HOOK_ENTRY" 2>/dev/null; }; }; then
-        HOOK_REASON="Tracked SSOT entry is missing: $HOOK_ENTRY"; return 2
-      fi
-      HOOK_ENTRY=""; return 0
+
+  ssot_hook_register_target() {
+    local t="$1" req="${2:-0}" trk=0 ent="" r_t r_e
+    [[ -z "${seen_t[$t]+x}" ]] || return 0
+    r_t="$(ssot_resolve_path "$t" physical)" || { [[ "$req" == 1 ]] && { HOOK_REASON='Cannot resolve SSOT target'; return 2; } || return 0; }
+    if [[ "$r_t" != "$root" && "$r_t" != "$root/"* ]]; then
+      [[ "$req" == 1 ]] && { HOOK_REASON="SSOT target is outside workspace root: $t"; return 2; } || return 0
     fi
-  elif [[ -f "$target" ]]; then HOOK_ENTRY="$target"
-  elif [[ "$tracked" == 1 ]]; then HOOK_REASON="Tracked SSOT target is missing: $target"; return 2
-  else return 0
+    t="$(ssot_resolve_path "$t" lexical)" || { [[ "$req" == 1 ]] && { HOOK_REASON='Cannot resolve SSOT target'; return 2; } || return 0; }
+    if [[ "$t" != "$root" && "$t" != "$root/"* ]]; then
+      [[ "$req" == 1 ]] && { HOOK_REASON="SSOT target is outside workspace root: $t"; return 2; } || return 0
+    fi
+    t="${t#"$root"/}"; [[ "$t" != "$root" ]] || t=.
+    [[ -z "${seen_t[$t]+x}" ]] || return 0
+    if [[ "$IN_GIT" == 1 ]]; then
+      if git ls-files --error-unmatch -- "$t" >/dev/null 2>&1 || { [[ "$head" == 1 ]] && git cat-file -e "HEAD:$t" 2>/dev/null; }; then trk=1; fi
+    fi
+    if [[ -d "$t" ]]; then
+      ent="$t/README.md"
+      r_e="$(ssot_resolve_path "$ent" physical)" || { HOOK_REASON='Cannot resolve SSOT entry'; return 2; }
+      if [[ "$r_e" != "$root" && "$r_e" != "$root/"* ]]; then HOOK_REASON="SSOT entry is outside workspace root: $ent"; return 2; fi
+      if [[ ! -f "$ent" ]]; then
+        if [[ "$IN_GIT" == 1 ]] && { git ls-files --error-unmatch -- "$ent" >/dev/null 2>&1 || { [[ "$head" == 1 ]] && git cat-file -e "HEAD:$ent" 2>/dev/null; }; }; then
+          HOOK_REASON="Tracked SSOT entry is missing: $ent"; return 2
+        fi
+        return 0
+      fi
+    elif [[ -f "$t" ]]; then ent="$t"
+    elif [[ "$trk" == 1 ]]; then HOOK_REASON="Tracked SSOT target is missing: $t"; return 2
+    else return 0
+    fi
+    seen_t["$t"]=1
+    targets+=("$t")
+    entries+=("$ent")
+    return 0
+  }
+
+  if [[ "$explicit_dir" == 1 ]]; then
+    target="${SSOT_DIR}"
+    ssot_hook_register_target "$target" 1 || return 2
+    (( ${#targets[@]} > 0 )) || return 0
+  else
+    # Walk ancestors from launch subdirectory up to workspace/Git root.
+    cur_d="$orig_rel"
+    while :; do
+      cand_t="$([[ "$cur_d" == "." ]] && printf 'SSOT' || printf '%s/SSOT' "$cur_d")"
+      ssot_hook_register_target "$cand_t" 0 || return 2
+      [[ "$cur_d" == "." ]] && break
+      cur_d="$(dirname "$cur_d")"
+    done
   fi
+
   HAS_DELETION_OR_RENAME=0
   if [[ "$IN_GIT" == 1 ]]; then
     status_file="$(mktemp)" || { HOOK_REASON='Cannot create status file'; return 2; }
@@ -100,12 +132,44 @@ ssot_hook_check() {
       [[ "$xy" != *D* && "$xy" != *R* ]] || HAS_DELETION_OR_RENAME=1
       for path in "$path" "$old"; do
         [[ -n "$path" ]] || continue
-        if [[ "$path" == "$target" || "$path" == "$target/"* || "$path" == *.md ]]; then dirty+=("$path"); fi
+        all_dirty_paths+=("$path")
       done
     done < "$status_file"
     rm -f "$status_file"
+    if [[ "$explicit_dir" == 0 ]]; then
+      for path in "${all_dirty_paths[@]+"${all_dirty_paths[@]}"}"; do
+        cur_d="$(dirname "$path")"
+        while :; do
+          cand_t="$([[ "$cur_d" == "." ]] && printf 'SSOT' || printf '%s/SSOT' "$cur_d")"
+          case "$cand_t" in */decisions/*|*/archive/*|*/archives/*|*/history/*|*归档/*) ;; *)
+            ssot_hook_register_target "$cand_t" 0 || return 2 ;;
+          esac
+          [[ "$cur_d" == "." ]] && break
+          cur_d="$(dirname "$cur_d")"
+        done
+      done
+    fi
+    (( ${#targets[@]} > 0 )) || return 0
+    for path in "${all_dirty_paths[@]+"${all_dirty_paths[@]}"}"; do
+      if [[ "$path" == *.md ]]; then
+        dirty+=("$path")
+      else
+        for target in "${targets[@]}"; do
+          if [[ "$path" == "$target" || "$path" == "$target/"* ]]; then
+            dirty+=("$path")
+            break
+          fi
+        done
+      fi
+    done
     if [[ ${#dirty[@]} -eq 0 && "$HAS_DELETION_OR_RENAME" == 0 && "${SSOT_HOOK_ALWAYS:-0}" != 1 ]]; then HOOK_ENTRY=""; return 0; fi
+  else
+    (( ${#targets[@]} > 0 )) || return 0
   fi
+
+  for t_entry in "${entries[@]}"; do
+    HOOK_ENTRY+="${HOOK_ENTRY:+, }$t_entry"
+  done
   for path in "${dirty[@]:0:8}"; do
     # Bash %q escapes control characters, including newlines.
     printf -v line '%q' "$path"; HOOK_DIRTY+="${HOOK_DIRTY:+ }$line"
@@ -122,12 +186,15 @@ ssot_hook_check() {
     if [[ "${SSOT_HOOK_STRICT:-0}" == 1 ]]; then HOOK_REASON='ssot-check.py or python3 not found'; return 2; fi
     return 0
   fi
-  args=("$target"); [[ "$head" != 1 ]] || args+=(--since HEAD)
-  if output="$(python3 -B "$checker" "${args[@]}" 2>&1)"; then return 0; else rc=$?; fi
-  HOOK_REASON="SSOT-CONTEXT stop hook blocked completion: ssot-check.py reported mechanical issues (exit $rc)."
-  count=0
-  while IFS= read -r line && (( count < 40 )); do HOOK_REASON+=$'\n'"$line"; count=$((count + 1)); done <<< "$output"
-  return 2
+  for target in "${targets[@]}"; do
+    args=("$target"); [[ "$head" != 1 ]] || args+=(--since HEAD)
+    if output="$(python3 -B "$checker" "${args[@]}" 2>&1)"; then continue; else rc=$?; fi
+    HOOK_REASON="SSOT-CONTEXT stop hook blocked completion: ssot-check.py reported mechanical issues in $target (exit $rc)."
+    count=0
+    while IFS= read -r line && (( count < 40 )); do HOOK_REASON+=$'\n'"$line"; count=$((count + 1)); done <<< "$output"
+    return 2
+  done
+  return 0
 }
 
 # Accept only audited literal forms. Unknown grammar and helper failure deny.

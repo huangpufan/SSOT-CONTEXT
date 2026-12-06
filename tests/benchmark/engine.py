@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 
-HARNESS_FILES = ('paired_runner.py', 'pitfall_reuse.py', 'engine.py', 'dsh_transport.py',
+HARNESS_FILES = ('paired_runner.py', 'pitfall_reuse.py', 'nested_suite.py', 'engine.py', 'dsh_transport.py',
                  'economics.py', 'run.py', 'cases.py', 'run-performance-trials.py')
 
 

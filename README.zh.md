@@ -158,7 +158,8 @@ SSOT-CONTEXT 支持两种模式：
 
 | 工具 | 用途 | 配置 / 用法 |
 |---|---|---|
-| [`tools/ssot`](./tools/ssot) | 统一零 token CLI 入口，路由 `check`、`search`、`impact`、`backlinks`、`drift`、`shard`、`survey`、`audit` 与 `sync-blocks`，支持 `--json`。 | 快速安装会把 `<agent>/ssot-tools/ssot` 放在技能目录旁（常驻上下文 +0 B）。用安装器打印的路径运行 `--help`，或在源码仓运行 `python3 tools/ssot --help`。指令块同步由安装器执行。 |
+| [`tools/ssot`](./tools/ssot) | 统一零 token CLI 入口，路由 `check`、`layers`、`search`、`impact`、`backlinks`、`drift`、`shard`、`survey`、`audit` 与 `sync-blocks`，支持 `--json`。 | 快速安装会把 `<agent>/ssot-tools/ssot` 放在技能目录旁（常驻上下文 +0 B）。用安装器打印的路径运行 `--help`，或在源码仓运行 `python3 tools/ssot --help`。指令块同步由安装器执行。 |
+| [`tools/ssot-layers.py`](./tools/ssot-layers.py) | 零 token、`O_NOFOLLOW` 沙箱化的嵌套多层拓扑解析与递归检查器（按目标路径以 `O(depth)` 解析活跃层链并剪枝无关兄弟，核验 `parent:` 前置字段、环、未路由子层与同链重复不变量 ID）。 | 运行 `python3 tools/ssot-layers.py --help` 或 `ssot layers <path>` |
 | [`tools/ssot-precommit.sh`](./tools/ssot-precommit.sh) | 零 token Git 预提交守卫，对暂存的 context 变更运行 `ssot-check.py`（无关提交毫秒级跳过）。 | [预提交守卫配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-git-pre-commit-guard) |
 | [`tools/ssot-claude-hook.sh`](./tools/ssot-claude-hook.sh) | 零 token Claude Code `Stop` 与 `PreCompact` 钩子，提供回合结束机械检查与压缩前只读提醒。 | [Claude Code 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-claude-code-stop-and-precompact-hook) |
 | [`tools/ssot-codex-hook.sh`](./tools/ssot-codex-hook.sh) | 零 token Codex CLI `Stop`、只读提醒 `PreCompact` 与显式启用的失败封闭 `PreToolUse` 路径隔离钩子（`SSOT_HOOK_RESTRICTED_PATHS`，需宿主钩子信任）。 | [Codex CLI 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-codex-cli-stop-hook) |
@@ -220,7 +221,7 @@ curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/instal
 | [安装指南](./INSTALL.md)与[维护参考](./docs/2026-11-24-install-maintenance.md) | 新装接线、指令块同步、升级卸载、软链接、零 token 钩子与中断恢复。 |
 | [设计说明](./DESIGN.md) | Skill 包为何长成现在这样、v2 为何崩塌以及 v3 移除了什么。 |
 | [活论文：活的上下文为什么难维护](./paper/LIVING-PAPER.md) | 跨批次实证叙事（中文正文含英文导读）：真实会话与配对实测证明了什么，以及哪些直觉优化被证伪撤回。 |
-| [记忆模型](./skills/ssot-preflight/references/memory-model.md)、[空间模型](./skills/ssot-preflight/references/context-spaces.md)与[写作规则](./skills/ssot-preflight/references/writing-memory.md) | 开发格式 4（`SSOT/`）、通用格式 5 与冷读者写作的权威规范。 |
+| [记忆模型](./skills/ssot-preflight/references/memory-model.md)、[空间模型](./skills/ssot-preflight/references/context-spaces.md)、[嵌套多层](./skills/ssot-preflight/references/nested-spaces.md)与[写作规则](./skills/ssot-preflight/references/writing-memory.md) | 开发格式 4（`SSOT/`）、通用格式 5、嵌套多层工作区与冷读者写作的权威规范。 |
 | [持续修改的研究和创作项目](./docs/2026-11-14-evolving-research-and-creative-projects.md) | 格式 5 通用 context 空间的实用示例指南。 |
 | [评测指南与各版本实测索引](./tests/benchmark/README.md#recorded-studies-and-additional-lanes) | 可复现阅读与冷交接评测、普通文档对照、[长期路线审视](./docs/2026-11-20-context-evolution-route.md)与[外部调研吸收路线图](./docs/2026-11-27-external-research-absorption-roadmap.md)。 |
 | [贡献指南](./CONTRIBUTING.md)、[AGENTS.md](./AGENTS.md)、[更新日志](./CHANGELOG.md)与[安全政策](./SECURITY.md) | 协议评审四问、CI 上下文预算、版本历史与供应链安全政策。 |

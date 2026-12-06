@@ -39,8 +39,8 @@ class Scope:
         parts = path.split('/')
         if set(parts) & SKIP or any(p in ('', '.', '..') for p in parts):
             return False
-        if (len(parts) >= 3 and parts[0].startswith('.') and parts[1] == 'skills'
-                and parts[2].startswith('ssot-')):
+        if any(a.startswith('.') and b == 'skills' and c.startswith('ssot-')
+               for a, b, c in zip(parts, parts[1:], parts[2:])):
             return False
         return not any(path == p or path.startswith(p + '/') for p in self.excluded)
 
@@ -93,11 +93,14 @@ class Scope:
             elif stat.S_ISLNK(mode):
                 self.gaps.add(f'{path}: symlink skipped')
 
-    def skills(self, root_names):
+    def skills(self, root_names, base=''):
         for folder in root_names:
-            if not folder.startswith('.') or not stat.S_ISDIR(self.mode(folder)):
+            if not folder.startswith('.'):
                 continue
-            directory = folder + '/skills'
+            full_folder = f'{base}/{folder}' if base else folder
+            if not stat.S_ISDIR(self.mode(full_folder)):
+                continue
+            directory = full_folder + '/skills'
             for name in self.children(directory, optional=True):
                 path = f'{directory}/{name}'
                 if 'SKILL.md' in self.children(path):
@@ -336,11 +339,50 @@ def analyze(scope, args, kind, query):
 
     entry_text = read(entry)
     parsed = {}
+    layer_entries = []
     if entry_text is not None:
-        parsed[entry] = markdown_doc(entry, entry_text)
-        for _, target in parsed[entry][1]:
+        layer_entries.append(entry)
+    if getattr(args, 'all_layers', False):
+        layers = sibling('ssot-layers.py')
+        topo_errors = []
+        topo = layers.build_topology(scope.tree.fd, list(scope.excluded), topo_errors)
+        for err in topo_errors:
+            scope.gaps.add(err)
+        for sp_entry, sp in topo['spaces'].items():
+            if sp_entry not in layer_entries and scope.permits(sp_entry):
+                layer_entries.append(sp_entry)
+                docs.add(sp_entry)
+            if not args.skill and sp['scope_dir'] != '.':
+                sub_names = scope.children(sp['scope_dir'], optional=True)
+                sub_skills = set(scope.skills(sub_names, base=sp['scope_dir']))
+                skills.update(sub_skills)
+                docs.update(sub_skills)
+    seen_entries = set()
+    entry_queue = list(layer_entries)
+    while entry_queue:
+        cur_entry = entry_queue.pop(0)
+        if cur_entry in seen_entries:
+            continue
+        seen_entries.add(cur_entry)
+        cur_text = read(cur_entry)
+        if cur_text is None:
+            continue
+        parsed[cur_entry] = markdown_doc(cur_entry, cur_text)
+        cur_dir = os.path.dirname(cur_entry)
+        if os.path.basename(cur_entry) == 'README.md' and os.path.basename(cur_dir) == 'SSOT':
+            docs.update(scope.collect([cur_dir], lambda path: path.lower().endswith('.md')))
+            sub_scope = os.path.dirname(cur_dir)
+            if sub_scope and not args.skill:
+                sub_skills = set(scope.skills(scope.children(sub_scope, optional=True), base=sub_scope))
+                skills.update(sub_skills)
+                docs.update(sub_skills)
+        for _, target in parsed[cur_entry][1]:
             if target.lower().endswith('.md') and not any(p.startswith('.') for p in target.split('/')):
                 docs.add(target)
+                if target not in seen_entries and (target.endswith('/SSOT/README.md') or os.path.basename(target) == 'CONTEXT.md'):
+                    t_text = read(target)
+                    if t_text and survey.meta(t_text, 'ssot_format') in ('4', '5'):
+                        entry_queue.append(target)
 
     rows = {}
     def add(path, line, typ, matched, via, resolution):
@@ -451,6 +493,7 @@ def main(argv=None):
     for name in ('source', 'owner', 'skill', 'exclude'):
         parser.add_argument('--' + name, action='append', default=[])
     parser.add_argument('--hops', type=int, choices=(0, 1, 2), default=2)
+    parser.add_argument('--all-layers', action='store_true', help='include all discovered nested SSOT spaces and their local skills')
     parser.add_argument('--limit', type=int, default=100)
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args(argv)

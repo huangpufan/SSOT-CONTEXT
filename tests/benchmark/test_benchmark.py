@@ -407,6 +407,7 @@ class BenchmarkTest(unittest.TestCase):
             'tests/benchmark/handoff.py': (True, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/holdout_suite.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/long_horizon.py': (False, lambda out: ['--output', str(out), '--run-models']),
+            'tests/benchmark/nested_suite.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/paired_runner.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/pitfall_reuse.py': (False, lambda out: ['--output', str(out), '--run-models']),
             'tests/benchmark/run.py': (False, lambda out: ['--output', str(out), '--run-models']),

@@ -89,6 +89,6 @@ KISS is the permanent SSOT design principle: choose the shortest **reliable path
 | `skills/ssot-bootstrap/assets/templates/{en,zh}/` | Bootstrap templates |
 | `tests/benchmark/README.md` | Reproducible reading benchmark and its limits |
 | `skills/ssot-doctor/assets/scripts/ssot-check.py` | Read-only mechanical checker |
-| `tools/` | Opt-in unified `tools/ssot` CLI hub, zero-token impact/search/drift/shard/survey/merge/backlinks/audit tools, hooks, and release notes validation outside `skills/` |
+| `tools/` | Opt-in unified `tools/ssot` CLI hub, zero-token layers/impact/search/drift/shard/survey/merge/backlinks/audit tools, hooks, and release notes validation outside `skills/` |
 | `tests/` | Bundle shape and budgets, checker, installer, tools, and diagram tests |
 | `.github/workflows/ci.yml` | CI pipeline |

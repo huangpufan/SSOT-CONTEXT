@@ -575,23 +575,54 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--commands', action='store_true', help='also check documented command targets')
     mode.add_argument('--commands-only', action='store_true', help='check command targets without Git')
+    parser.add_argument('--all-layers', action='store_true', help='scan every discovered nested SSOT space under root')
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args()
     if args.root and args.directory:
         parser.error('select the root once')
+    if args.all_layers and args.entry:
+        parser.error('--all-layers cannot be combined with --entry')
     try:
         excluded = ['/'.join(survey.Tree.parts(p.rstrip('/'))) for p in args.exclude]
         if args.entry:
             survey.Tree.parts(args.entry)
         with closing(survey.Tree.from_scan_root(args.root or args.directory or '.')) as tree:
             os.fchdir(tree.fd)
-            scope = (impact.Corpus if args.commands or args.commands_only else Scope)(tree, excluded)
-            if args.entry and not scope.permits(args.entry):
-                parser.error('selected entry excluded')
-            result = scan(scope, args.entry, args.since, args.top_k, args.commands, args.commands_only)
+            scope_cls = impact.Corpus if args.commands or args.commands_only else Scope
+            if args.all_layers:
+                layers = load_source(TOOLS / 'ssot-layers.py')
+                topo_errors = []
+                topo = layers.build_topology(tree.fd, excluded, topo_errors)
+                layer_reports = []
+                for sp_entry in sorted(topo['spaces']):
+                    sc = scope_cls(tree, excluded)
+                    rep = scan(sc, sp_entry, args.since, args.top_k, args.commands, args.commands_only)
+                    sub_scope = topo['spaces'][sp_entry]['scope_dir']
+                    if sub_scope != '.' and not args.commands_only:
+                        sub_skills = list(sc.skills(sc.children(sub_scope, optional=True), base=sub_scope))
+                        for spath in sub_skills:
+                            stext = sc.read(spath)
+                            if stext is not None and not any(r['path'] == spath for r in rep['skills']):
+                                rep['skills'].append(dict(path=spath, changed_paths=[], shared_ids={}, flagged=False))
+                    layer_reports.append({'entry': sp_entry, 'scope_dir': sub_scope, 'report': rep})
+                result = {'schema': 1, 'layers': layer_reports, 'errors': sorted(set(topo_errors))}
+            else:
+                scope = scope_cls(tree, excluded)
+                if args.entry and not scope.permits(args.entry):
+                    parser.error('selected entry excluded')
+                result = scan(scope, args.entry, args.since, args.top_k, args.commands, args.commands_only)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    print(json.dumps(result, sort_keys=True) if args.json else digest(result))
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    elif args.all_layers:
+        if not result['layers']:
+            print('# SSOT drift proposals\n\nNo SSOT spaces discovered.')
+        else:
+            blocks = [f"=== Layer: {item['entry']} (scope={item['scope_dir']}) ===\n{digest(item['report'])}" for item in result['layers']]
+            print('\n\n'.join(blocks))
+    else:
+        print(digest(result))
 
 
 if __name__ == '__main__':

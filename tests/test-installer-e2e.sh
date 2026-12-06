@@ -1861,7 +1861,7 @@ fi
 # Exercise both a normal install and the downloaded quickstart with one consumer.
 consumer="$SCENARIO2/project"
 for toolkit in "$CLAUDE_BASE/../ssot-tools" "$SCENARIO21/project/.claude/ssot-tools"; do
-  for file in ssot ssot-{search,backlinks,impact,drift-scan,shard,survey,merge-driver,session-audit}.py \
+  for file in ssot ssot-{layers,search,backlinks,impact,drift-scan,shard,survey,merge-driver,session-audit}.py \
               ssot-{precommit,claude-hook,codex-hook,hook-common}.sh; do
     cmp -s "$PROJECT_ROOT/tools/$file" "$toolkit/$file" || fail "incorrect installed $file in $toolkit"
   done

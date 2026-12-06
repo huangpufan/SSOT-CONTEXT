@@ -148,6 +148,9 @@ def excluded(path, args):
         return True
     if not args.include_cold and cold_path(path):
         return True
+    if getattr(args, "_pruned_prefixes", None):
+        if any(path == p or path.startswith(p + "/") for p in args._pruned_prefixes):
+            return True
     return bool(args.exclude) and any(match_glob(path, pat) for pat in args.exclude)
 
 
@@ -226,6 +229,13 @@ def sources(root, args, errors):
                     errors.append(f"{path}: expected a directory or regular Markdown file")
         except (ValueError, OSError) as exc:
             errors.append(f"{path}: {exc}")
+
+
+@lru_cache(maxsize=1)
+def layers_mod():
+    import runpy
+    from types import SimpleNamespace
+    return SimpleNamespace(**runpy.run_path(os.path.join(os.path.dirname(__file__), "ssot-layers.py")))
 
 
 @lru_cache(maxsize=1)
@@ -354,7 +364,7 @@ def sections(path, data, include_cold):
     lines = text.splitlines()
     cold = cold_path(path)
     parts = path.lower().split("/")
-    hub = (parts[0] == "ssot") or (len(parts) == 1 and parts[0] in ROOT_ENTRIES)
+    hub = ("ssot" in parts[:-1]) or (len(parts) == 1 and parts[0] in ROOT_ENTRIES)
     if lines and lines[0].strip() == "---":
         for i in range(1, len(lines)):
             if lines[i].strip() == "---":
@@ -645,6 +655,7 @@ def main(argv=None):
     ap.add_argument("query", nargs="+", help="search terms (place before --paths)")
     ap.add_argument("--root", default=".", help="authorized root (default: current directory)")
     ap.add_argument("--paths", nargs="+", action="extend", help="only search these root-relative files/directories")
+    ap.add_argument("--focus", action="append", default=[], help="scope search to the active SSOT layer chain for PATH (prunes unrelated sibling spaces)")
     ap.add_argument("--exclude", action="append", default=[], help="prune a root-relative glob or basename (repeatable)")
     ap.add_argument("--include-cold", action="store_true", help="also search archives and trailing history")
     ap.add_argument("--no-backlinks", action="store_true", help="disable the inbound-link ranking multiplier")
@@ -665,6 +676,8 @@ def main(argv=None):
         ap.error("POSIX descriptor confinement is required")
     try:
         args.exclude = [relative(p.removesuffix("/**") or ".") for p in args.exclude]
+        args.focus = [relative(p) for p in args.focus]
+        args._pruned_prefixes = ()
         args.paths = [relative(p) for p in args.paths or ["."]]
         if args.index_cache:
             args.index_cache = relative(args.index_cache)
@@ -686,8 +699,55 @@ def main(argv=None):
     except (ValueError, OSError) as exc:
         ap.error(safe(str(exc)))
     errors = []
+    focus_info = None
+    space_scopes = []
     try:
         with directory(base, args.root) as root:
+            if args.focus:
+                try:
+                    lm = layers_mod()
+                    topo, focus_info = lm.focused_chain(root, args.focus, args.exclude, errors)
+                    active_entries = focus_info["active_chain"]
+                    if active_entries:
+                        deepest_depth = max(topo["spaces"][e]["depth"] for e in active_entries)
+                        focused_paths = []
+                        for e in active_entries:
+                            sp = topo["spaces"][e]
+                            sd = sp["scope_dir"]
+                            if sp["depth"] == deepest_depth:
+                                focused_paths.append(sd)
+                            else:
+                                # Strict ancestor: include its SSOT dir (or entry + direct local Markdown links) without sibling subtrees
+                                ent_dir = os.path.dirname(e) or "."
+                                is_ssot_dir = os.path.basename(e) == "README.md" and os.path.basename(ent_dir) == "SSOT"
+                                if is_ssot_dir:
+                                    focused_paths.append(ent_dir)
+                                else:
+                                    focused_paths.append(e)
+                                active_set = set(active_entries)
+                                skipped_set = set(focus_info.get("skipped_siblings", []))
+                                for lk in sp.get("links", ()):
+                                    if not lk.lower().endswith(".md") or lk.startswith(".."):
+                                        continue
+                                    if is_ssot_dir and (lk == ent_dir or lk.startswith(ent_dir + "/")):
+                                        continue
+                                    if lk in active_set:
+                                        continue
+                                    if lk in topo["spaces"] or lm.is_entry_file(root, lk, args.exclude):
+                                        skipped_set.add(lk)
+                                        continue
+                                    focused_paths.append(lk)
+                                focus_info["skipped_siblings"] = sorted(skipped_set)
+                        # Respect explicit --paths intersection if caller also passed --paths
+                        if args.paths == ["."]:
+                            args.paths = list(dict.fromkeys(focused_paths))
+                    space_scopes = sorted(
+                        [(topo["spaces"][e]["scope_dir"], e) for e in active_entries],
+                        key=lambda item: (0 if item[0] == "." else len(item[0].split("/")), item[0]),
+                        reverse=True,
+                    )
+                except (OSError, ValueError) as exc:
+                    errors.append(f"focus: {exc}")
             try:
                 index = build_index(root, args, errors)
             except (ValueError, OSError) as exc:
@@ -698,18 +758,30 @@ def main(argv=None):
     finally:
         os.close(base)
     results = rank(index, query, args)
+    if space_scopes:
+        for hit in results:
+            p = hit["path"]
+            owner_space = next((ent for sd, ent in space_scopes if sd == "." or p == sd or p.startswith(sd + "/")), None)
+            if owner_space:
+                hit["space"] = owner_space
     message = ""
     if not results:
         message = "no matches in readable portion of scope" if errors else "no matches in searched scope"
     if args.json:
         import json
-        print(json.dumps(dict(results=results, errors=sorted(errors), message=message), ensure_ascii=True))
+        payload = dict(results=results, errors=sorted(errors), message=message)
+        if focus_info is not None:
+            payload["active_chain"] = focus_info["active_chain"]
+            payload["skipped_siblings"] = focus_info["skipped_siblings"]
+        print(json.dumps(payload, ensure_ascii=True))
     else:
         by_path, by_anchor = build_previews(index) if (results and args.with_neighbors) else ({}, {})
+        multi_space = len(space_scopes) > 1
         for i, hit in enumerate(results, 1):
             tag = " [COLD]" if hit["is_cold"] else ""
-            print(safe("{i}. {path}:{start_line}-{end_line} [{heading}]{tag} "
-                       "(score={score:.2f}, links={backlinks})".format(i=i, tag=tag, **hit)))
+            sp_tag = f" [space: {hit['space']}]" if multi_space and hit.get("space") else ""
+            print(safe("{i}. {path}:{start_line}-{end_line} [{heading}]{tag}{sp_tag} "
+                       "(score={score:.2f}, links={backlinks})".format(i=i, tag=tag, sp_tag=sp_tag, **hit)))
             print("   " + safe(hit["excerpt"]))
             for link in hit["related"]:
                 target, _, frag = link.partition("#")

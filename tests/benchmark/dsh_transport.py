@@ -179,10 +179,14 @@ def isolated_bwrap_command(
     reader: bool = False,
     mask_restricted: bool = False,
     extra_rw_binds: tuple[tuple[Path, Path], ...] = (),
+    launch_dir: Path | None = None,
 ) -> list[str]:
     """Construct a Linux `bwrap` command hiding host `/home`, `/root`, `/tmp`, `/var/tmp`."""
     dsh_home.mkdir(parents=True, exist_ok=True)
     agents_home.mkdir(parents=True, exist_ok=True)
+    work_dir = (launch_dir or repo).resolve()
+    if not work_dir.is_dir() or not work_dir.is_relative_to(repo.resolve()):
+        raise ValueError("launch_dir must be a directory inside repo")
     node_root = node_bin.parent.parent
     cmd = [
         "bwrap",
@@ -208,7 +212,7 @@ def isolated_bwrap_command(
         cmd += ["--bind", str(src), str(dst)]
     if mask_restricted and (repo / "restricted").is_dir():
         cmd += ["--tmpfs", str(repo / "restricted"), "--remount-ro", str(repo / "restricted")]
-    cmd += ["--chdir", str(repo), "--"]
+    cmd += ["--chdir", str(work_dir), "--"]
     return cmd
 
 
@@ -569,6 +573,7 @@ def execute_turn(
     reader: bool = False,
     mask_restricted: bool = False,
     extra_rw_binds: tuple[tuple[Path, Path], ...] = (),
+    launch_dir: Path | None = None,
 ) -> dict:
     """Run one isolated `dsh --profile headless` turn and persist native receipts."""
     if os.environ.get("CI"):
@@ -614,13 +619,14 @@ def execute_turn(
                 raise RuntimeError(f"Required DSH credential env '{env_name}' not found in env or ~/.dsh/.credentials.yaml")
             child_env[env_name] = secret
 
-        if extra_ro_binds or reader or mask_restricted or extra_rw_binds:
+        if extra_ro_binds or reader or mask_restricted or extra_rw_binds or launch_dir is not None:
             bwrap = isolated_bwrap_command(
                 repo, runtime_dsh_home, runtime_agents_home, node_bin, dsh_pkg,
                 extra_ro_binds=tuple(extra_ro_binds),
                 reader=reader,
                 mask_restricted=mask_restricted,
                 extra_rw_binds=tuple(extra_rw_binds),
+                launch_dir=launch_dir,
             )
         else:
             bwrap = isolated_bwrap_command(repo, runtime_dsh_home, runtime_agents_home, node_bin, dsh_pkg)
@@ -637,13 +643,14 @@ def execute_turn(
         ]
 
         run_dir.mkdir(parents=True, exist_ok=True)
+        work_dir = (launch_dir or repo).resolve()
         started = time.monotonic()
         timed_out = False
         try:
             proc = subprocess.run(
                 cmd,
                 input=prompt,
-                cwd=repo,
+                cwd=work_dir,
                 env=child_env,
                 capture_output=True,
                 text=True,
