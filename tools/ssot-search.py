@@ -16,8 +16,17 @@ from itertools import islice
 import math
 import os
 import re
+import runpy
 import stat
 import sys
+from types import SimpleNamespace
+
+
+def _load_common():
+    return SimpleNamespace(**runpy.run_path(os.path.join(os.path.dirname(os.path.realpath(__file__)), "_ssot_common.py")))
+
+
+_COMMON = _load_common()
 
 SKIP = {".git", "__pycache__", "node_modules", ".venv", "venv", "restricted"}
 SKILL_HOSTS = {".agents", ".claude", ".codex", ".dsh"}
@@ -30,14 +39,14 @@ WORDS = re.compile(rf"[a-zA-Z]+(?:-[a-zA-Z0-9]+)*|[0-9]+|[{CJK}]+")
 CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[A-Z]+")
 SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?)|$)(?:\s+#+)?\s*$")
-COLD_HEAD = re.compile(r"^(?:(?:history|archive)\s*[(（]\s*cold\s*[)）]|(?:历史记录|历史归档)\s*[(（]\s*冷读\s*[)）])(?:\s*[:：—-].*)?$", re.I)
-INV_ROW = re.compile(r"^\s*\|\s*`?INV-[\w-]+\b", re.I)
+COLD_HEAD = _COMMON.COLD_HEAD_RE
+INV_ROW = _COMMON.INV_ROW_RE
 TABLE_DIVIDER = re.compile(r"\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*")
 CELL_BOUNDARY = re.compile(r"(?<!\\)\|")
 CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 HUB_FRONT = re.compile(r"""^(?:ssot_format|ssot_register):\s*\S+""", re.I | re.M)
 ROOT_ENTRIES = {"readme.md", "context.md"}
-Section = namedtuple("Section", "path start_line end_line heading is_cold text body title active links is_register is_hub")
+Section = namedtuple("Section", "path start_line end_line heading is_cold text body title active links is_register is_hub anchor")
 
 
 def safe(text):
@@ -118,6 +127,14 @@ def relative(value):
 
 
 @lru_cache(maxsize=1024)
+def cold_dir_path(path):
+    """Prune cold archive directories before opening them (opt-in via --include-cold)."""
+    parts = path.lower().split("/")
+    dirs = parts[:-1] if parts and parts[-1].endswith(".md") else parts
+    return any(p in {"decisions", "archive", "archives", "history", "历史记录"} or p.endswith("归档") for p in dirs)
+
+
+@lru_cache(maxsize=1024)
 def cold_path(path):
     parts = path.lower().split("/")
     name = parts[-1].removesuffix(".md")
@@ -146,7 +163,7 @@ def excluded(path, args):
     name = os.path.basename(path)
     if name in SKIP or (name in {"skills", "ssot-tools"} and os.path.basename(os.path.dirname(path)) in SKILL_HOSTS):
         return True
-    if not args.include_cold and cold_path(path):
+    if not args.include_cold and cold_dir_path(path):
         return True
     if getattr(args, "_pruned_prefixes", None):
         if any(path == p or path.startswith(p + "/") for p in args._pruned_prefixes):
@@ -291,7 +308,7 @@ def section_links(path, heading, lines, text):
     return list(dict.fromkeys(links))
 
 
-def build_section(path, start, end, heading, cold, lines, *, row=False, register=False, hub=False):
+def build_section(path, start, end, heading, cold, lines, *, row=False, register=False, hub=False, anchor=""):
     text = "\n".join(lines).strip()
     active = {}
     if not cold and "|" in text:
@@ -303,10 +320,10 @@ def build_section(path, start, end, heading, cold, lines, *, row=False, register
     title = "" if row else heading
     return Section(path, start, end, heading, cold, text, counts(text),
                    counts(title), active, section_links(path, title, lines, text),
-                   register or any(INV_ROW.match(line) for line in lines), hub)
+                   register or any(INV_ROW.match(line) for line in lines), hub, anchor)
 
 
-def passages(path, start, end, heading, cold, numbered, *, hub=False):
+def passages(path, start, end, heading, cold, numbered, *, hub=False, anchor=""):
     """Keep prose sections intact and give each table row its own location and links."""
     first = 0
     in_table = register = False
@@ -315,7 +332,7 @@ def passages(path, start, end, heading, cold, numbered, *, hub=False):
             in_table = False
             continue
         if in_table and CELL_BOUNDARY.search(line):
-            yield build_section(path, number, number, heading, cold, [line], row=True, register=register, hub=hub)
+            yield build_section(path, number, number, heading, cold, [line], row=True, register=register, hub=hub, anchor=anchor)
             first = i + 1
             continue
         in_table = False
@@ -327,20 +344,22 @@ def passages(path, start, end, heading, cold, numbered, *, hub=False):
                 register = {"id", "rule", "status"} <= labels or {"id", "规则", "状态"} <= labels
                 in_table = True
                 yield build_section(path, start if not first else numbered[first][0], number,
-                                    heading, cold, [s for _, s in numbered[first:i + 1]], hub=hub)
+                                    heading, cold, [s for _, s in numbered[first:i + 1]], hub=hub, anchor=anchor)
                 first = i + 1
     tail = [s for _, s in numbered[first:]]
     if not first or any(s.strip() for s in tail):
-        yield build_section(path, start if not first else numbered[first][0], end, heading, cold, tail, hub=hub)
+        yield build_section(path, start if not first else numbered[first][0], end, heading, cold, tail, hub=hub, anchor=anchor)
 
 
-COLD_TIER = re.compile(r"""^ssot_tier:\s*["']?cold["']?\s*(?:#.*)?$""", re.I | re.M)
+COLD_OPEN = object()
+COLD_CLOSE = object()
 
 
 def visible_with_markers(text, parser):
-    """Expose a standalone marker only where Markdown treats it as a comment."""
-    marker = re.compile(r"^( {0,3})(<!--\s*ssot:cold\s*-->)[ \t]*$", re.I | re.M)
-    candidates = {n for n, line in enumerate(text.splitlines(), 1) if marker.fullmatch(line)}
+    """Expose standalone cold open/close markers only where Markdown treats them as comments."""
+    marker = re.compile(r"^( {0,3})(<!--\s*(ssot:cold|/ssot:cold|ssot:cold:end)\s*-->)[ \t]*$", re.I | re.M)
+    candidates = {n: m.group(3).lower() for n, line in enumerate(text.splitlines(), 1)
+                  if (m := marker.fullmatch(line))}
     if not candidates:
         yield from parser.iter_visible_lines(text)
         return
@@ -353,7 +372,10 @@ def visible_with_markers(text, parser):
         if interrupted:
             ticks = 0
         if number in candidates and line.strip() == "SSOT_BOUNDARY":
-            line = "" if ticks else None
+            if ticks:
+                line = ""
+            else:
+                line = COLD_OPEN if candidates[number] == "ssot:cold" else COLD_CLOSE
         elif "`" in line:
             _, ticks = parser.scan_inline_links(line, ticks, visible, index)
         yield number, line, interrupted
@@ -365,13 +387,15 @@ def sections(path, data, include_cold):
     cold = cold_path(path)
     parts = path.lower().split("/")
     hub = ("ssot" in parts[:-1]) or (len(parts) == 1 and parts[0] in ROOT_ENTRIES)
-    if lines and lines[0].strip() == "---":
-        for i in range(1, len(lines)):
-            if lines[i].strip() == "---":
-                fm = "\n".join(lines[1:i])
-                cold |= bool(COLD_TIER.search(fm))
-                hub |= bool(HUB_FRONT.search(fm))
-                break
+    fm = _COMMON.front_matter(text)
+    if fm:
+        tier = fm.get("ssot_tier", "").lower()
+        if tier in _COMMON.WARM_TIERS:
+            cold = False
+        elif tier == "cold":
+            cold = True
+        hub |= bool(fm.get("ssot_format") or fm.get("ssot_register"))
+    file_cold = cold
     if cold and not include_cold:
         return
     # Plain prose needs no fence/comment parser. Both lanes retain original line numbers.
@@ -380,16 +404,23 @@ def sections(path, data, include_cold):
                    else markdown().iter_visible_lines(text))
     else:
         visible = ((i, line, False) for i, line in enumerate(lines, 1))
-    start, heading, body = 1, "", []
+    start, heading, anchor, body = 1, "", "", []
+    seen_slugs, found_anchors = {}, set()
+    cold_by_heading = False
+    cold_marker_depth = 0
     end = len(lines)
     last_number = 0
     for number, line, _ in visible:
-        if line is None:
-            if heading or any(s for _, s in body):
-                yield from passages(path, start, number - 1, heading, cold, body, hub=hub)
-            if not include_cold:
-                return
-            heading, start, body, cold = "", number + 1, [], True
+        if line is COLD_OPEN or line is COLD_CLOSE:
+            if (heading or any(s for _, s in body)) and (not cold or include_cold):
+                yield from passages(path, start, number - 1, heading, cold, body, hub=hub, anchor=anchor)
+            if not cold_by_heading:
+                if line is COLD_OPEN:
+                    cold_marker_depth += 1
+                elif cold_marker_depth > 0:
+                    cold_marker_depth -= 1
+            cold = file_cold or cold_by_heading or cold_marker_depth > 0
+            heading, anchor, start, body = "", "", number + 1, []
             last_number = number
             continue
         match = HEADING.match(line)
@@ -413,16 +444,24 @@ def sections(path, data, include_cold):
             body.append((number, line))
             last_number = number
             continue
-        if heading or any(s for _, s in body):
-            yield from passages(path, start, heading_line - 1, heading, cold, body, hub=hub)
+        if (heading or any(s for _, s in body)) and (not cold or include_cold):
+            yield from passages(path, start, heading_line - 1, heading, cold, body, hub=hub, anchor=anchor)
         if len(level) >= 2 and COLD_HEAD.fullmatch(label):
-            if not include_cold:
-                return
+            cold_by_heading = True
             cold = True
-        heading, start, body = title, heading_line, []
+        base = heading_slug(title)
+        next_anchor = ""
+        if base:
+            next_anchor, count = base, seen_slugs.get(base, 0)
+            while next_anchor in found_anchors:
+                count += 1
+                next_anchor = f"{base}-{count}"
+            seen_slugs[base] = count
+            found_anchors.add(next_anchor)
+        heading, anchor, start, body = title, next_anchor, heading_line, []
         last_number = number
-    if heading or any(s for _, s in body):
-        yield from passages(path, start, end, heading, cold, body, hub=hub)
+    if (heading or any(s for _, s in body)) and (not cold or include_cold):
+        yield from passages(path, start, end, heading, cold, body, hub=hub, anchor=anchor)
 
 
 def parse_documents(documents, include_cold, errors):
@@ -446,7 +485,7 @@ def build_index(root, args, errors):
     import json
     documents = sorted(documents)
     # Keep recognizing existing private index files, but rebuild older records.
-    digest = hashlib.sha256(b"row-passages-v5" + bytes([args.include_cold]))
+    digest = hashlib.sha256(b"row-passages-v6" + bytes([args.include_cold]))
     for path, data in documents:
         digest.update(os.fsencode(path) + b"\0" + hashlib.sha256(data).digest())
     key = digest.hexdigest().encode() + b"\n"
@@ -532,9 +571,7 @@ def excerpt(section, query, expanded, limit):
 
 
 def heading_slug(heading):
-    label = re.sub(r"^#{1,6}\s+", "", heading).strip().lower()
-    label = re.sub(r"[^\w\s-]", "", label, flags=re.U)
-    return re.sub(r"\s+", "-", label).strip("-")
+    return _COMMON.gfm_slug(heading)
 
 
 def neighbor_preview(section, limit=140):
@@ -555,10 +592,8 @@ def build_previews(sections):
             by_path[s.path] = neighbor_preview(s)
         elif s.heading and s.path not in fallback_path:
             fallback_path[s.path] = neighbor_preview(s)
-        if s.heading:
-            slug = heading_slug(s.heading)
-            if slug and (s.path, slug) not in by_anchor:
-                by_anchor[(s.path, slug)] = neighbor_preview(s)
+        if s.anchor and (s.path, s.anchor) not in by_anchor:
+            by_anchor[(s.path, s.anchor)] = neighbor_preview(s)
     for path, preview in fallback_path.items():
         by_path.setdefault(path, preview)
     return by_path, by_anchor

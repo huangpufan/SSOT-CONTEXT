@@ -21,12 +21,24 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from types import ModuleType
+
+
+def _load_common():
+    path = Path(__file__).resolve().with_name("_ssot_common.py")
+    mod = ModuleType("_ssot_common")
+    mod.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), "exec"), mod.__dict__)
+    return mod
+
+
+_COMMON = _load_common()
 
 SECTION_RE = re.compile(r"^(##\s+.+?)\s*$")
 INV_HEADING_RE = re.compile(r"^##\s+(?:Invariants|不变量)\s*#*\s*$", re.I)
 ROUTE_HEADING_RE = re.compile(r"^##\s+(?:Task routes|任务路由)\s*#*\s*$", re.I)
 LIST_HEADING_RE = re.compile(r"^##\s+(?:Map|Open questions|文档地图|待决问题)\s*#*\s*$", re.I)
-ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*-\d[\w.-]*$")
+ID_RE = _COMMON.ID_RE
 SEP_RE = re.compile(r"^\|(?:\s*:?-{3,}:?\s*\|)+\s*$")
 
 
@@ -87,8 +99,8 @@ def split_sections(text: str):
     return preamble, sections
 
 
-def parse_single_table(lines):
-    """Extract (prefix, header_lines, rows_dict, order, suffix) for a section with one GFM table."""
+def parse_single_table(lines, require_inv_id: bool = False):
+    """Extract (prefix, header_lines, rows_dict, order, suffix, ncols) for a section with one GFM table."""
     i = 0
     while i < len(lines) and not lines[i].strip().startswith("|"):
         i += 1
@@ -107,7 +119,10 @@ def parse_single_table(lines):
         cells = split_cells(lines[j])
         if not cells or len(cells) != ncols:
             return None
-        key = cells[0].strip("`* ").lower()
+        raw_key = cells[0].strip("`* ")
+        if require_inv_id and not ID_RE.fullmatch(raw_key):
+            return None
+        key = raw_key.lower()
         if key in rows:
             return None
         rows[key] = lines[j]
@@ -121,9 +136,9 @@ def parse_single_table(lines):
 
 
 def merge_keyed_table(base_lines, ours_lines, theirs_lines, require_inv_id: bool):
-    pb = parse_single_table(base_lines)
-    po = parse_single_table(ours_lines)
-    pt = parse_single_table(theirs_lines)
+    pb = parse_single_table(base_lines, require_inv_id=require_inv_id)
+    po = parse_single_table(ours_lines, require_inv_id=require_inv_id)
+    pt = parse_single_table(theirs_lines, require_inv_id=require_inv_id)
     if not (pb and po and pt):
         return None
     b_pre, b_hdr, b_rows, b_ord, b_suf, b_nc = pb
@@ -131,13 +146,8 @@ def merge_keyed_table(base_lines, ours_lines, theirs_lines, require_inv_id: bool
     t_pre, t_hdr, t_rows, t_ord, t_suf, t_nc = pt
     if b_hdr != o_hdr or b_hdr != t_hdr or b_nc != o_nc or b_nc != t_nc:
         return None
-    if require_inv_id:
-        if b_nc != 6:
-            return None
-        for d in (b_rows, o_rows, t_rows):
-            for k in d:
-                if not ID_RE.fullmatch(k):
-                    return None
+    if require_inv_id and b_nc != 6:
+        return None
     # Merge prefix and suffix trivially if at most one side changed them
     if o_pre == t_pre:
         m_pre = o_pre

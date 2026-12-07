@@ -2071,7 +2071,7 @@ tools_dir_is_owned() {
 stage_tools() {
   local source="$SOURCE_DIR/tools" dest="$INSTALL_STAGE/ssot-tools" file
   mkdir "$dest"
-  for file in ssot ssot-{layers,search,backlinks,impact,drift-scan,shard,survey,merge-driver,session-audit}.py; do
+  for file in ssot _ssot_common.py ssot-{layers,search,backlinks,impact,drift-scan,shard,survey,merge-driver,session-audit}.py; do
     cp "$source/$file" "$dest/"
   done
   for file in ssot-{precommit,claude-hook,codex-hook,hook-common}.sh; do

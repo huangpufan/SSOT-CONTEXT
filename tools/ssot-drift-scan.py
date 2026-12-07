@@ -36,7 +36,10 @@ shard = load_source(TOOLS / 'ssot-shard.py')
 survey = shard._SURVEY
 impact = load_source(TOOLS / 'ssot-impact.py')
 Scope, entry_path, links = impact.Scope, impact.entry_path, impact.links
-doctor = load_source(TOOLS.parent / 'skills/ssot-doctor/assets/scripts/ssot-check.py')
+_doctor_path = survey._COMMON.find_checker(TOOLS)
+if _doctor_path is None:
+    raise FileNotFoundError('ssot-check.py not found')
+doctor = load_source(_doctor_path)
 
 SKIP = survey.EXCLUDE | {'.ssh', '.aws', '.gnupg'}
 TOKEN = re.compile(r'(?<![\w-])[A-Z]{2,}-[0-9A-Z-]+(?![\w-])')

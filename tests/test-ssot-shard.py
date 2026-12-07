@@ -204,7 +204,7 @@ class ShardTest(unittest.TestCase):
         self.simple()
         tools = self.root / 'tools'
         tools.mkdir()
-        for name in ('ssot-shard.py', 'ssot-survey.py'):
+        for name in ('_ssot_common.py', 'ssot-shard.py', 'ssot-survey.py'):
             shutil.copyfile(REPO / 'tools' / name, tools / name)
         before = self.tree_bytes()
         run = subprocess.run([sys.executable, str(tools / 'ssot-shard.py'), 'shard', 'SSOT', '--dry-run'], cwd=self.root, capture_output=True, text=True)

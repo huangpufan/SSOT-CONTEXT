@@ -163,24 +163,57 @@ class Corpus(Scope):
 
 COLD = re.compile(r'^ {0,3}#{2,6}\s+(?:(?:history|archive)\s*[(（]\s*cold\s*[)）]|'
                   r'(?:历史记录|历史归档)\s*[(（]\s*冷读\s*[)）])(?:\s*[:：—-].*)?\s*#*\s*$', re.I)
+SETEXT_H2 = re.compile(r'^ {0,3}-+[ \t]*$')
 
 
 def markdown_doc(path, text):
     """Return warm numbered lines and normalized local link evidence."""
-    lines = text.splitlines()
-    if ((lines and lines[0].strip() == '---' and survey.meta(text, 'ssot_tier') == 'cold')
+    common = survey._COMMON
+    fm = common.front_matter(text)
+    tier = fm.get('ssot_tier', '').lower()
+    if tier not in common.WARM_TIERS and (
+            tier == 'cold'
             or set(path.lower().split('/')[:-1]) & {'archive', 'archives', 'history', 'decisions'}
             or re.search(r'(?:^|/|[-_])(?:archive|history|retired)\.md$', path, re.I)):
         return [], []
     visible = links.iter_visible_lines(text)
+    sp = None
     if 'ssot:cold' in text.lower():
         # Reuse the search parser so literal examples never terminate a document.
-        visible = search_parser().visible_with_markers(text, links)
+        sp = search_parser()
+        visible = sp.visible_with_markers(text, links)
     warm = []
+    cold_by_heading = False
+    cold_marker_depth = 0
     for n, line, br in visible:
-        if line is None or COLD.match(line):
-            break
-        warm.append((n, line, br))
+        if sp is not None and line is sp.COLD_OPEN:
+            if not cold_by_heading:
+                cold_marker_depth += 1
+            continue
+        if sp is not None and line is sp.COLD_CLOSE:
+            if not cold_by_heading and cold_marker_depth > 0:
+                cold_marker_depth -= 1
+            continue
+        in_cold = cold_by_heading or cold_marker_depth > 0
+        if not in_cold and COLD.match(line):
+            cold_by_heading = True
+            continue
+        if (not in_cold and warm and SETEXT_H2.fullmatch(line)
+                and warm[-1][0] == n - 1 and warm[-1][1].strip()
+                and not warm[-1][1].lstrip().startswith(('|', '>', '-', '#', '*', '+'))):
+            para = []
+            while (warm and warm[-1][1].strip()
+                   and not warm[-1][1].lstrip().startswith(('|', '>', '-', '#', '*', '+'))):
+                if para and warm[-1][0] != para[-1][0] - 1:
+                    break
+                para.append(warm.pop())
+            label = ' '.join(item[1].strip() for item in reversed(para))
+            if common.COLD_HEAD_RE.fullmatch(label):
+                cold_by_heading = True
+                continue
+            warm.extend(reversed(para))
+        if not in_cold:
+            warm.append((n, line, br))
     refs = {m[1].casefold(): m[2].strip('<>') for _, line, _ in warm
             if (m := links.REFDEF_RE.match(line))}
     edges = []

@@ -25,8 +25,9 @@ _SURVEY = importlib.util.module_from_spec(_SPEC)
 # Source execution avoids importlib's bytecode writes during a dry run.
 exec(compile(_SPEC.loader.get_source('ssot_survey'), str(Path(__file__).with_name('ssot-survey.py')), 'exec'), _SURVEY.__dict__)
 Tree, visible, meta = _SURVEY.Tree, _SURVEY.visible, _SURVEY.meta
+_COMMON = _SURVEY._COMMON
 HEADER = '| ID | Kind | Rule | Explained in | Status | Source |\n|---|---|---|---|---|---|\n'
-ID = re.compile(r'^[A-Za-z][A-Za-z0-9_]*-\d[\w.-]*$')
+ID = _COMMON.ID_RE
 SCHEME = re.compile(r'^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//|/)')
 MARKER = re.compile(r'\b(?:temporary|through|until|exception|except|PENDING|PROPOSED)\b|临时|截至|例外|保留|待定|未批准', re.I)
 
@@ -517,8 +518,8 @@ def atomic_write(tree, path, text):
 
 def checker(root, entry, fmt):
     # The checker is trusted bundle code, not executable content from the input.
-    script = Path(__file__).parent.parent / 'skills/ssot-doctor/assets/scripts/ssot-check.py'
-    if not script.is_file():
+    script = _COMMON.find_checker(Path(__file__).resolve().parent)
+    if script is None:
         return {'status': 'unavailable', 'reason': 'bundle checker not installed'}
     selected = str(root / entry) if fmt == '5' else str((root / entry).parent)
     try:

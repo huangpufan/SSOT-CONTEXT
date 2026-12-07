@@ -71,6 +71,7 @@ jobs:
           python3 -B tests/test-ssot-layers.py
           python3 tests/test-ssot-shard.py
           python3 tests/test-ssot-merge-driver.py
+          python3 -B tests/test-cross-tool-parity.py
           python3 tests/test-release-notes.py
 
   mermaid-templates:

@@ -20,7 +20,19 @@ import re
 import stat
 import subprocess
 import sys
+from types import ModuleType
 from urllib.parse import unquote
+
+
+def _load_common():
+    path = Path(__file__).resolve().with_name("_ssot_common.py")
+    mod = ModuleType("_ssot_common")
+    mod.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), "exec"), mod.__dict__)
+    return mod
+
+
+_COMMON = _load_common()
 
 SKIP = {
     ".git", "node_modules", ".venv", "venv", "dist", "build",
@@ -54,8 +66,8 @@ LINK_END_RE = re.compile(r"""[ \t]*(?:(?:"[^"]*"|'[^']*'|\([^)]*\))[ \t]*)?\)"""
 REFDEF_RE = re.compile(r"^ {0,3}\[(?!\^)([^\]]+)\]:[ \t]*(<[^>]*>|\S+)")
 HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
 RULE_HEADINGS = ("invariants", "不变量", "保护规则")
-ID_PAT = r"[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*-\d+"
-RULE_ID_RE = re.compile(f"^{ID_PAT}$")
+ID_PAT = _COMMON.ID_PAT
+RULE_ID_RE = _COMMON.ID_RE
 SEPARATOR_RE = re.compile(r"^:?-{3,}:?$")
 BLOCK_BEGIN_RE = re.compile(r"^<!-- SSOT-(?:CONTEXT|SKILL):BEGIN -->$", re.M)
 GIT_ROUTING_ENV = {
@@ -161,23 +173,7 @@ def stat_confined(root_fd, rel_path):
 
 
 def front_matter(text):
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
-    end = 0
-    for i in range(1, len(lines)):
-        if lines[i].strip() == "---":
-            end = i
-            break
-    if not end:
-        return {}
-    data = {}
-    for line in lines[1:end]:
-        m = FM_LINE_RE.match(line)
-        if m:
-            val = re.sub(r"(^|[ \t]+)#.*$", "", m.group(2)).strip()
-            data[m.group(1)] = val.strip("'\"")
-    return data
+    return _COMMON.front_matter(text)
 
 
 def _strip_comments(line, in_comment):
@@ -572,7 +568,7 @@ def enrich_space(root_fd, space, all_entries, git_roots, excludes, errors):
             seen_shards.add(res)
             shards.append(res)
             stem = posixpath.splitext(posixpath.basename(res))[0].lower()
-            is_cold_shard = sfm.get("ssot_tier", "").lower() == "cold" or stem in ("retired", "archive", "history")
+            is_cold_shard = _COMMON.is_cold_shard(stem, sfm.get("ssot_tier", ""))
             if not is_cold_shard:
                 sa, sr = parse_shard_ids(stext)
                 active_ids.extend(sa)
@@ -936,17 +932,7 @@ def focused_chain(root_fd, targets, excludes, errors):
 
 
 def find_checker():
-    here = Path(__file__).resolve().parent
-    candidates = [
-        here.parent / "skills/ssot-doctor/assets/scripts/ssot-check.py",
-        here.parent / "ssot-doctor/assets/scripts/ssot-check.py",
-    ]
-    if os.environ.get("SSOT_SKILLS_DIR"):
-        candidates.insert(0, Path(os.environ["SSOT_SKILLS_DIR"]) / "ssot-doctor/assets/scripts/ssot-check.py")
-    for cand in candidates:
-        if cand.is_file():
-            return cand
-    return None
+    return _COMMON.find_checker(Path(__file__).resolve().parent)
 
 
 def run_layer_checks(root_abs, topology, active_entries, since):

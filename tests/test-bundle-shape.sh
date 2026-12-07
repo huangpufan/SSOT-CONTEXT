@@ -1063,6 +1063,86 @@ else
   fail "duplicate test class or test_* name(s): $DUP_TESTS"
 fi
 
+# 8b. CI root test registration & install.sh stage_tools packaging sync.
+check_ci_test_coverage() {
+  python3 -B - "$1" "$2" <<'PY'
+import pathlib, re, sys
+tests_dir = pathlib.Path(sys.argv[1])
+executed = set()
+for raw in pathlib.Path(sys.argv[2]).read_text(encoding="utf-8").splitlines():
+    code = raw.split("#", 1)[0]
+    m = re.match(r"^\s*(?:run:\s*)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*python3\b[^;\n|&]*?\b(tests/test-[A-Za-z0-9_.-]+\.py)\b", code)
+    if m:
+        executed.add(m.group(1))
+missing = [f"tests/{f.name}" for f in sorted(tests_dir.glob("test-*.py")) if f"tests/{f.name}" not in executed]
+if missing:
+    print(", ".join(missing))
+    sys.exit(1)
+PY
+}
+printf 'pass\n' > "$PROBE_DIR/test-unregistered-probe.py"
+check_ci_test_coverage "$PROBE_DIR" "$PROJECT_ROOT/.github/workflows/ci.yml" >/dev/null && fail "CI coverage check accepted an unregistered root test" || pass "CI coverage check rejects an unregistered root test"
+printf '# python3 tests/test-unregistered-probe.py\necho python3 tests/test-unregistered-probe.py\n' > "$PROBE_DIR/ci-commented.yml"
+check_ci_test_coverage "$PROBE_DIR" "$PROBE_DIR/ci-commented.yml" >/dev/null && fail "CI coverage check accepted a commented or echoed test entry" || pass "CI coverage check rejects a commented or echoed test entry"
+if UNREG_TESTS="$(check_ci_test_coverage "$PROJECT_ROOT/tests" "$PROJECT_ROOT/.github/workflows/ci.yml")"; then
+  pass "every root tests/test-*.py is registered in .github/workflows/ci.yml"
+else
+  fail "unregistered root test(s) missing from .github/workflows/ci.yml: $UNREG_TESTS"
+fi
+
+check_stage_tools_sync() {
+  python3 -B - "$1" "$2" <<'PY'
+import pathlib, re, sys
+tools_dir = pathlib.Path(sys.argv[1])
+install_text = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
+m = re.search(r"^stage_tools\(\)\s*\{(.*?)^\}", install_text, re.M | re.S)
+if not m:
+    print("stage_tools() not found")
+    sys.exit(1)
+cleaned = "\n".join(line.split("#", 1)[0] for line in m.group(1).splitlines())
+packaged = set()
+for lm in re.finditer(r"\bfor\s+file\s+in\s+([^;]+);\s*do\b(.*?)\bdone\b", cleaned, re.S):
+    if not re.search(r'\bcp\s+"\$source/\$file"\s+"\$dest/"', lm.group(2)):
+        continue
+    for tok in lm.group(1).split():
+        if "{" in tok and "}" in tok:
+            bm = re.fullmatch(r"([^{]*)\{([^}]+)\}([^}]*)", tok)
+            if bm:
+                for alt in bm.group(2).split(","):
+                    packaged.add(bm.group(1) + alt + bm.group(3))
+        else:
+            packaged.add(tok)
+# Exclude maintainer-only checkout scripts not shipped in ssot-tools/.
+checkout_only = {"link-local.py", "release-notes.py"}
+expected = {
+    p.name for p in tools_dir.iterdir()
+    if p.is_file() and (p.name == "ssot" or p.suffix in (".py", ".sh")) and p.name not in checkout_only
+}
+missing = sorted(expected - packaged)
+if missing:
+    print(", ".join(missing))
+    sys.exit(1)
+PY
+}
+PROBE_TOOLS="$PROBE_DIR/tools-probe"
+mkdir -p "$PROBE_TOOLS"
+printf '# helper\n' > "$PROBE_TOOLS/_unpacked_helper.py"
+check_stage_tools_sync "$PROBE_TOOLS" "$PROJECT_ROOT/install.sh" >/dev/null && fail "stage_tools sync check accepted an unpackaged tools helper" || pass "stage_tools sync check rejects an unpackaged tools helper"
+cat > "$PROBE_DIR/install-commented.sh" <<'SH'
+stage_tools() {
+  # _unpacked_helper.py
+  for file in ssot; do
+    cp "$source/$file" "$dest/"
+  done
+}
+SH
+check_stage_tools_sync "$PROBE_TOOLS" "$PROBE_DIR/install-commented.sh" >/dev/null && fail "stage_tools sync check accepted a commented-out filename" || pass "stage_tools sync check rejects a commented-out filename"
+if UNPACKED_TOOLS="$(check_stage_tools_sync "$PROJECT_ROOT/tools" "$PROJECT_ROOT/install.sh")"; then
+  pass "install.sh stage_tools() packages every shippable tools/ runtime script"
+else
+  fail "tools/ script(s) missing from install.sh stage_tools(): $UNPACKED_TOOLS"
+fi
+
 # 9. Budgets. These guard the always-loaded cost surface (skill catalog and
 # managed adapter blocks), model-read protocol text, and distribution tooling
 # separately; see CONTRIBUTING.md "Protocol budgets" before raising one.

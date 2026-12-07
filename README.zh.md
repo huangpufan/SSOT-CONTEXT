@@ -158,7 +158,7 @@ SSOT-CONTEXT 支持两种模式：
 
 | 工具 | 用途 | 配置 / 用法 |
 |---|---|---|
-| [`tools/ssot`](./tools/ssot) | 统一零 token CLI 入口，路由 `check`、`layers`、`search`、`impact`、`backlinks`、`drift`、`shard`、`survey`、`audit` 与 `sync-blocks`，支持 `--json`。 | 快速安装会把 `<agent>/ssot-tools/ssot` 放在技能目录旁（常驻上下文 +0 B）。用安装器打印的路径运行 `--help`，或在源码仓运行 `python3 tools/ssot --help`。指令块同步由安装器执行。 |
+| [`tools/ssot`](./tools/ssot) | 统一零 token CLI 入口，路由 `check`、`layers`、`search`、`impact`、`backlinks`、`drift`、`shard`、`survey`、`audit` 与 `sync-blocks`，支持 `--json`。 | 快速安装会把 `<agent>/ssot-tools/ssot` 放在技能目录旁（常驻上下文 +0 B）。用安装器打印的路径运行 `--help`，或在源码仓运行 `python3 tools/ssot --help`。`sync-blocks` 需在源码仓或直接通过 `install.sh` 执行（安装后的工具包会打印对应 `install.sh` 命令）。 |
 | [`tools/ssot-layers.py`](./tools/ssot-layers.py) | 零 token、`O_NOFOLLOW` 沙箱化的嵌套多层拓扑解析与递归检查器（按目标路径以 `O(depth)` 解析活跃层链并剪枝无关兄弟，核验 `parent:` 前置字段、环、未路由子层与同链重复不变量 ID）。 | 运行 `python3 tools/ssot-layers.py --help` 或 `ssot layers <path>` |
 | [`tools/ssot-precommit.sh`](./tools/ssot-precommit.sh) | 零 token Git 预提交守卫，对暂存的 context 变更运行 `ssot-check.py`（无关提交毫秒级跳过）。 | [预提交守卫配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-git-pre-commit-guard) |
 | [`tools/ssot-claude-hook.sh`](./tools/ssot-claude-hook.sh) | 零 token Claude Code `Stop` 与 `PreCompact` 钩子，提供回合结束机械检查与压缩前只读提醒。 | [Claude Code 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-claude-code-stop-and-precompact-hook) |
@@ -208,7 +208,7 @@ curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/instal
 
 ## 诚实边界
 
-- **v5.32 实测。** 快速安装带上 CLI 后，SSOT 在 Terra 上通过 52/60 例。手写一份 `AGENTS.md` 以更低的 token 成本通过 51/60 例，过的安全门更多。两者在 Terra 的完整交接链上都只通过 1/4。[技术报告](https://huangpufan.github.io/papers/ssot-context/) · [ContextArena 基准](https://github.com/huangpufan/context-arena)
+- **实证边界与常规成本。** 在不同独立冻结批次的 Terra 实测中（跨批次对比不作因果归因）：Stage 4（`v5.32`）中 SSOT 通过 52/60 例（完整交接链 1/4），手写 `AGENTS.md` 以更低 token 成本通过 51/60 例且安全门更高；Stage 5（`v5.33-rc`）中 SSOT 达到 59/60 总分、55/56 安全门与 3/4 八班全链，高于手写 `AGENTS.md`（54/60、50/56、2/4），但相对 1.29 kB 手写指引仍有 +18.4% `eff01`（+5.8% `eff10`）的常规提示词溢价；`v5.34` 双宿主嵌套多层实测达到 31/32 全流程通过（写手 32/32）且扁平仓 0/40 误触发，但真实项目的跨周净收益与 Codex/DSH 之外宿主的同类验证仍待补齐。[技术报告](https://huangpufan.github.io/papers/ssot-context/) · [ContextArena 基准](https://github.com/huangpufan/context-arena)
 - **不后台采集，也不替代宿主权限。** Skill 只在 Agent 加载并看到输入时发挥作用；它无法删除触及不到的副本（Git 历史、备份、服务商日志），也无法绕过宿主的文件访问控制。
 - **纯提示词路径的遵守上限。** 仅靠提示词无法在所有宿主上保证 100% 触发收尾检查，也不会自动同步各 Git worktree 中复制的指令块或入库的技能副本——对硬门禁有要求时，请配合 `--sync-block`、全局或软链接安装、主题分片以及可选的零 token Git / Claude / Codex 钩子（真实会话审计）。
 - **决策权与受限来源边界。** 换人接手依项目决策权保留前后归属与唯一旧理由（[决策证据](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)）；受限来源支持仅元数据撤回（[来源集成](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)）以及使用 `--owners` 限定文件范围的机械检查（[受限检查](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)）。

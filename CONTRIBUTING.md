@@ -8,7 +8,7 @@ Thanks for your interest in improving the SSOT-CONTEXT bundle. Read [DESIGN.md](
 |---|---|---|
 | Protocol | `skills/*/SKILL.md`, `skills/*/references/*.md`, templates | Protocol review (below) |
 | Engineering | `install.sh`, `skills/*/assets/scripts/`, `tools/`, `tests/`, `.github/workflows/` | Standard review |
-| Docs | `README*`, `INSTALL.md`, `DESIGN.md`, `CHANGELOG.md`, `docs/`, `paper/` | Standard review |
+| Docs | `README*`, `INSTALL.md`, `DESIGN.md`, `CHANGELOG.md`, `docs/` | Standard review |
 
 `skills/ssot-preflight/references/memory-model.md` owns development format 4 (`SSOT/`), `skills/ssot-preflight/references/context-spaces.md` owns general-space format 5, and `skills/ssot-preflight/references/writing-memory.md` owns the writing rules the bundle ships. The `SKILL.md` files and templates link to those owners rather than restating them.
 
@@ -77,12 +77,8 @@ This check is complete when both READMEs describe the verified current behavior,
 ## Local verification
 
 ```bash
-bash tests/test-bundle-shape.sh        # shape, links/anchors, hygiene, budgets
+bash tests/test-bundle-shape.sh        # shape, links/anchors, hygiene, CI/packaging sync, budgets
 python3 tests/test-ssot-check.py       # checker regression tests
-python3 -m unittest discover -s tests/benchmark -p 'test_*.py' # outcome, observer and handoff calibration; no model calls
-python3 tests/test-migration-trials.py # migration fixtures, oracle and CI billing guard; no model calls
-python3 tests/test-context-source.py   # POSIX source/owner/readback contract; no model calls
-python3 -m unittest discover -s tests/context -p 'test_*.py' # general-context, source CLI, continuation, register, tiering and longchain tests; no model calls
 python3 tests/test-local-links.py      # tools/link-local.py symlink plan, backup and rollback tests
 python3 tests/test-precommit-hook.py   # tools/ssot-precommit.sh zero-token Git pre-commit guard tests
 python3 tests/test-backlinks.py        # tools/ssot-backlinks.py working-tree explicit reverse-link tests
@@ -97,6 +93,7 @@ python3 -B tests/test-ssot-cli.py     # unified tools/ssot CLI hub tests
 python3 -B tests/test-ssot-layers.py  # zero-token nested multi-layer discovery, checker, hooks and installer tests
 python3 tests/test-ssot-shard.py      # zero-token lossless register shard and compaction verifier tests
 python3 tests/test-ssot-merge-driver.py # zero-token deterministic SSOT Markdown 3-way merge driver tests
+python3 -B tests/test-cross-tool-parity.py # cross-tool semantic parity and standalone/installed packaging tests
 python3 tests/test-release-notes.py   # release metadata and changelog extraction
 bash tests/test-installer-e2e.sh       # installer end to end
 python3 tests/test-installer-recovery.py # replacement faults, cancellation, locking and recovery

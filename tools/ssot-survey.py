@@ -12,6 +12,18 @@ import re
 import stat
 import subprocess
 import sys
+from types import ModuleType
+
+
+def _load_common():
+    path = Path(__file__).resolve().with_name('_ssot_common.py')
+    mod = ModuleType('_ssot_common')
+    mod.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), 'exec'), mod.__dict__)
+    return mod
+
+
+_COMMON = _load_common()
 
 LIMIT = 4 * 1024 * 1024
 EXCLUDE = {'.git', 'node_modules', '.venv', 'dist', 'build', '.ssot-work', '__pycache__'}
@@ -200,11 +212,7 @@ def headings(text):
 
 
 def meta(text, key):
-    if not text.lstrip('\ufeff').startswith('---\n') and not text.lstrip('\ufeff').startswith('---\r\n'):
-        return None
-    front = re.split(r'^---\s*$', text.lstrip('\ufeff'), flags=re.M)
-    m = re.search(r'^' + re.escape(key) + r':\s*([^\r\n]+)', front[1] if len(front) > 2 else '', re.M)
-    return m[1].strip().strip('\'"') if m else None
+    return _COMMON.meta(text, key)
 
 
 def commands(path, text):
