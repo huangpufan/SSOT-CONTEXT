@@ -109,7 +109,7 @@ class CrossToolParityTests(unittest.TestCase):
 
         # Verify both survey and ssot-check.py handle BOM + inline comments on disk.
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+            root = Path(td).resolve()
             on_disk = (
                 "\ufeff---\n"
                 "ssot_format: 5 # space format\n"
@@ -212,7 +212,7 @@ class CrossToolParityTests(unittest.TestCase):
 
         # Verify layers counts active invariants inside a retired.md shard marked ssot_tier: warm.
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+            root = Path(td).resolve()
             (root / "SSOT/invariants").mkdir(parents=True)
             (root / "SSOT/README.md").write_text(
                 "---\nssot_format: 4\nlanguage: en\n---\n# App\n\n## Invariants\n\n"
@@ -286,7 +286,7 @@ class CrossToolParityTests(unittest.TestCase):
 
     def test_standalone_checker_and_installed_toolkit_packaging(self):
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+            root = Path(td).resolve()
             # 1. Standalone checker works with zero tools/ directory (--no-tools contract).
             solo = root / "solo_checker"
             solo.mkdir()
