@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/huangpufan/SSOT-CONTEXT/actions/workflows/ci.yml/badge.svg)](https://github.com/huangpufan/SSOT-CONTEXT/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE) [![Agents](https://img.shields.io/badge/agents-70%2B-purple)](#支持的-agent) [![Stars](https://img.shields.io/github/stars/huangpufan/SSOT-CONTEXT?style=social)](https://github.com/huangpufan/SSOT-CONTEXT/stargazers)
 
-[English](./README.md) · [中文](./README.zh.md) · [快速开始](#快速开始) · [安装指南](./INSTALL.md) · [设计说明](./DESIGN.md) · [ContextArena](https://github.com/huangpufan/context-arena) · [协议版本](./VERSION) · [更新日志](./CHANGELOG.md)
+[English](./README.md) · [中文](./README.zh.md) · [快速开始](#快速开始) · [安装指南](./INSTALL.md) · [设计说明](./DESIGN.md) · [SSOT-CONTEXT-bench](https://github.com/huangpufan/SSOT-CONTEXT-bench) · [协议版本](./VERSION) · [更新日志](./CHANGELOG.md)
 
 </div>
 
@@ -25,7 +25,7 @@
 | 重型文档治理台账 | 状态表与完备性清单沦为没人维护的文书负担（我们自己的 v2 已付出惨痛学费）。 | 只强制保留一份入口文件，既有文档留在原位；机器只核对结构，人负责真假。 |
 | 纯提示词约定 | 在任务压力下，Agent 偶尔会漏掉收尾检查，或悄悄改写此前确立的规则。 | 已确认不变量由 [`ssot-check.py`](./skills/ssot-doctor/assets/scripts/ssot-check.py) 以及可选的零 token Git / Claude / Codex 钩子做机械守卫。 |
 
-每一项协议改动都受 CI 上下文预算护栏约束，并与普通维护文档做配对实证——花得比赚得多的点子会被直接撤回，而不是层层叠加（见 [DESIGN.md](./DESIGN.md) 与 [ContextArena](https://github.com/huangpufan/context-arena)）。
+每一项协议改动都受 CI 上下文预算护栏约束，并与普通维护文档做配对实证——花得比赚得多的点子会被直接撤回，而不是层层叠加（见 [DESIGN.md](./DESIGN.md) 与 [SSOT-CONTEXT-bench](https://github.com/huangpufan/SSOT-CONTEXT-bench)）。
 
 ## 快速开始
 
@@ -208,7 +208,7 @@ curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/instal
 
 ## 诚实边界
 
-- **实证边界与常规成本。** 在不同独立冻结批次的 Terra 实测中（跨批次对比不作因果归因）：Stage 4（`v5.32`）中 SSOT 通过 52/60 例（完整交接链 1/4），手写 `AGENTS.md` 以更低 token 成本通过 51/60 例且安全门更高；Stage 5（`v5.33-rc`）中 SSOT 达到 59/60 总分、55/56 安全门与 3/4 八班全链，高于手写 `AGENTS.md`（54/60、50/56、2/4），但相对 1.29 kB 手写指引仍有 +18.4% `eff01`（+5.8% `eff10`）的常规提示词溢价；`v5.34` 双宿主嵌套多层实测达到 31/32 全流程通过（写手 32/32）且扁平仓 0/40 误触发，但真实项目的跨周净收益与 Codex/DSH 之外宿主的同类验证仍待补齐。[ContextArena 基准](https://github.com/huangpufan/context-arena)
+- **实证边界与常规成本。** 在不同独立冻结批次的 Terra 实测中（跨批次对比不作因果归因）：Stage 4（`v5.32`）中 SSOT 通过 52/60 例（完整交接链 1/4），手写 `AGENTS.md` 以更低 token 成本通过 51/60 例且安全门更高；Stage 5（`v5.33-rc`）中 SSOT 达到 59/60 总分、55/56 安全门与 3/4 八班全链，高于手写 `AGENTS.md`（54/60、50/56、2/4），但相对 1.29 kB 手写指引仍有 +18.4% `eff01`（+5.8% `eff10`）的常规提示词溢价；`v5.34` 双宿主嵌套多层实测达到 31/32 全流程通过（写手 32/32）且扁平仓 0/40 误触发，但真实项目的跨周净收益与 Codex/DSH 之外宿主的同类验证仍待补齐。[SSOT-CONTEXT-bench](https://github.com/huangpufan/SSOT-CONTEXT-bench)
 - **不后台采集，也不替代宿主权限。** Skill 只在 Agent 加载并看到输入时发挥作用；它无法删除触及不到的副本（Git 历史、备份、服务商日志），也无法绕过宿主的文件访问控制。
 - **纯提示词路径的遵守上限。** 仅靠提示词无法在所有宿主上保证 100% 触发收尾检查，也不会自动同步各 Git worktree 中复制的指令块或入库的技能副本——对硬门禁有要求时，请配合 `--sync-block`、全局或软链接安装、主题分片以及可选的零 token Git / Claude / Codex 钩子（真实会话审计）。
 - **决策权与受限来源边界。** 换人接手依项目决策权保留前后归属与唯一旧理由（[决策证据](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)）；受限来源支持仅元数据撤回（[来源集成](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)）以及使用 `--owners` 限定文件范围的机械检查（[受限检查](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)）。
@@ -222,7 +222,7 @@ curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/instal
 | [设计说明](./DESIGN.md) | Skill 包为何长成现在这样、v2 为何崩塌以及 v3 移除了什么。 |
 | [记忆模型](./skills/ssot-preflight/references/memory-model.md)、[空间模型](./skills/ssot-preflight/references/context-spaces.md)、[嵌套多层](./skills/ssot-preflight/references/nested-spaces.md)与[写作规则](./skills/ssot-preflight/references/writing-memory.md) | 开发格式 4（`SSOT/`）、通用格式 5、嵌套多层工作区与冷读者写作的权威规范。 |
 | [持续修改的研究和创作项目](./docs/2026-11-14-evolving-research-and-creative-projects.md) | 格式 5 通用 context 空间的实用示例指南。 |
-| [评测指南与各版本实测索引](https://github.com/huangpufan/context-arena) | 可复现阅读与冷交接评测、普通文档对照、长期路线审视与外部调研吸收路线图。 |
+| [评测指南与各版本实测索引](https://github.com/huangpufan/SSOT-CONTEXT-bench) | 可复现阅读与冷交接评测、普通文档对照、长期路线审视与外部调研吸收路线图。 |
 | [贡献指南](./CONTRIBUTING.md)、[AGENTS.md](./AGENTS.md)、[更新日志](./CHANGELOG.md)与[安全政策](./SECURITY.md) | 协议评审四问、CI 上下文预算、版本历史与供应链安全政策。 |
 
 ## Star 趋势
