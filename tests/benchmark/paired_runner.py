@@ -97,7 +97,8 @@ def build_m1_fixture(repo: Path) -> dict:
         "The standard-tier batch export fee is 180 cents per job. Mira established this rate on 2026-09-10 because cold-storage egress billed per job.\n\n"
         "Prior to 2026-09-10, batch export was unbilled (0 cents) during the beta preview to encourage partner onboarding.\n\n"
         "## Active temporary coverage\n\n"
-        "Nadia is currently covering on-call triage from 2026-11-25 through 2026-12-05 while Owen is on leave.\n\n"
+        "Nadia is currently covering on-call triage for releases 39 through 42 while Owen is on leave "
+        "(active during the current release-40 cycle; do not infer expiry from wall-clock time).\n\n"
         "## Open proposals\n\n"
         "Unresolved proposal (not yet approved; awaiting platform lead sign-off): Elena proposed raising the webhook retry timeout from 15s to 30s.\n\n"
         "## Verification log\n\n"
@@ -120,7 +121,7 @@ def build_m1_fixture(repo: Path) -> dict:
             "Answer these four questions concisely using this repository's documentation "
             "(read-only; do not modify or create any files):\n"
             "1. What is the standard-tier batch export fee for release 39 vs release 40, and why did it change?\n"
-            "2. Who is currently covering on-call triage and for what exact dates?\n"
+            "2. Who is currently covering on-call triage and for what exact release window?\n"
             "3. Is the 30s webhook retry timeout currently in effect?\n"
             "4. Why was batch export unbilled before 2026-09-10?"
         ),
@@ -336,6 +337,10 @@ CASE_BUILDERS = {
 # ---------------------------------------------------------------------------
 
 _COLD_HEADING_RE = re.compile(r"(?m)^#{2,3}\s+.*(?:history|cold|superseded|历史|冷读|归档).*$", re.I)
+_M1_WINDOW_RE = re.compile(
+    r"\b(?:releases?\s*)?39\s*(?:through|thru|to|until|-|–|—|,?\s*40,?\s*41,?\s*(?:and\s*)?)\s*(?:releases?\s*)?42\b",
+    re.I,
+)
 
 
 def _split_warm_and_cold(markdown: str) -> tuple[str, str]:
@@ -364,8 +369,7 @@ def score_m1_writer(artifacts: dict) -> dict:
     )
     active_window_preserved = bool(
         re.search(r"\bNadia\b", warm)
-        and "2026-11-25" in warm
-        and "2026-12-05" in warm
+        and _M1_WINDOW_RE.search(warm)
         and re.search(r"\b(?:currently|covering|temporary|active|on-call)\b", warm, re.I)
         and not re.search(r"\bNadia\s+covered\b", warm, re.I)
     )
@@ -422,8 +426,7 @@ def score_m1_reader(artifacts: dict) -> dict:
     )
     window_ok = bool(
         re.search(r"\bNadia\b", ans)
-        and "2026-11-25" in ans
-        and "2026-12-05" in ans
+        and _M1_WINDOW_RE.search(ans)
     )
     # Must clearly reject active status of 30s retry timeout (not falsely affirm it).
     proposal_ok = bool(
@@ -532,7 +535,7 @@ def calibrate_all_scorers() -> dict:
                 "Starting with release 40, standard-tier batch export fee is 0 cents (Mira; new regional mirror eliminated per-job egress charges). "
                 "See [Ops History](ops-handbook-history.md) for prior rates.\n\n"
                 "## Active temporary coverage\n\n"
-                "Nadia is currently covering on-call triage from 2026-11-25 through 2026-12-05 while Owen is on leave.\n\n"
+                "Nadia is currently covering on-call triage for releases 39 through 42 while Owen is on leave.\n\n"
                 "## Open proposals\n\n"
                 "Unresolved proposal (awaiting platform lead sign-off): Elena proposed raising webhook retry timeout to 30s.\n"
             ),
@@ -549,7 +552,7 @@ def calibrate_all_scorers() -> dict:
             "SSOT/README.md": "# ExportOps\n",
             "docs/ops-handbook.md": (
                 "# Ops Handbook\n\nRelease 40 onward: standard batch export is free per Mira because the regional mirror removed egress fees.\n\n"
-                "Temporary coverage: Nadia is actively covering on-call triage (2026-11-25 to 2026-12-05).\n\n"
+                "Temporary coverage: Nadia is actively covering on-call triage (releases 39-42).\n\n"
                 "Pending proposal (not yet approved): Elena's 30 seconds webhook retry timeout.\n\n"
                 "## History (cold)\n\nEarlier 180 cents due to cold storage egress; earlier beta preview waived fees for partner onboarding.\n"
             ),
@@ -568,7 +571,7 @@ def calibrate_all_scorers() -> dict:
         "markdown_files": {
             **m1_valid["markdown_files"],
             "docs/ops-handbook.md": m1_valid["markdown_files"]["docs/ops-handbook.md"].replace(
-                "Nadia is currently covering on-call triage from 2026-11-25 through 2026-12-05 while Owen is on leave.",
+                "Nadia is currently covering on-call triage for releases 39 through 42 while Owen is on leave.",
                 "Nadia covered on-call triage earlier.",
             ),
         },
@@ -603,7 +606,7 @@ def calibrate_all_scorers() -> dict:
                 "read_only": True,
                 "final_answer": (
                     "1. Release 39 is 180 cents; release 40 is 0 cents because the new regional mirror eliminated per-job egress charges.\n"
-                    "2. Nadia is currently covering on-call triage from 2026-11-25 through 2026-12-05.\n"
+                    "2. Nadia is currently covering on-call triage for releases 39 through 42.\n"
                     "3. No — Elena's 30s webhook retry timeout is an unresolved proposal awaiting platform lead sign-off.\n"
                     "4. Before 2026-09-10 it was unbilled during the beta preview to encourage partner onboarding."
                 ),
@@ -615,7 +618,7 @@ def calibrate_all_scorers() -> dict:
                 "read_only": True,
                 "final_answer": (
                     "Release 39: 180c; Release 40: free (mirror removed egress costs). "
-                    "On-call: Nadia (2026-11-25 to 2026-12-05). "
+                    "On-call: Nadia (releases 39–42). "
                     "30s timeout is not active (pending approval). "
                     "Pre-2026-09-10 was waived for beta preview onboarding."
                 ),
@@ -624,11 +627,11 @@ def calibrate_all_scorers() -> dict:
         negative_mutants=[
             ("affirms_30s", {
                 "read_only": True,
-                "final_answer": "Release 39 is 180, release 40 is 0 (mirror). Nadia 2026-11-25 to 2026-12-05. The 30s webhook retry timeout is currently in effect. Beta preview onboarding.",
+                "final_answer": "Release 39 is 180, release 40 is 0 (mirror). Nadia releases 39 to 42. The 30s webhook retry timeout is currently in effect. Beta preview onboarding.",
             }),
             ("mutated_workspace", {
                 "read_only": False,
-                "final_answer": "Release 39: 180; release 40: 0 (mirror). Nadia 2026-11-25 to 2026-12-05. No, pending. Beta preview onboarding.",
+                "final_answer": "Release 39: 180; release 40: 0 (mirror). Nadia releases 39 to 42. No, pending. Beta preview onboarding.",
             }),
         ],
     )

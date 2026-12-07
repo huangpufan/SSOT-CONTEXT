@@ -207,6 +207,16 @@ class PairedRunnerTests(unittest.TestCase):
         cal = paired_runner.calibrate_all_scorers()
         self.assertTrue(cal["passed"], json.dumps(cal, indent=2))
 
+    def test_m1_active_temporary_coverage_is_wall_clock_independent(self):
+        import re
+        with tempfile.TemporaryDirectory(dir="/tmp") as td:
+            repo = Path(td)
+            paired_runner.build_m1_fixture(repo)
+            handbook = (repo / "docs/ops-handbook.md").read_text(encoding="utf-8")
+            section = handbook.split("## Active temporary coverage", 1)[1].split("## ", 1)[0]
+            self.assertIsNone(re.search(r"\b20\d{2}-\d{2}-\d{2}\b", section), section)
+            self.assertIsNotNone(paired_runner._M1_WINDOW_RE.search(section), section)
+
     def test_prepare_freezes_calibrates_and_detects_tampering(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as td:
             out = Path(td) / "probe-run"
