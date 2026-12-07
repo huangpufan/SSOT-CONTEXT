@@ -25,7 +25,7 @@ Every protocol change answers four questions in its pull request:
 3. **How was it verified, at the level of its impact?** A wording fix needs the structural tests. A local rule needs a scenario where it should apply and a nearby one where it should not. A change to what agents read or write by default needs a baseline/candidate trial on real tasks that records wrong decisions, false triggers, reading, and writing.
 4. **What is the net effect on whole tasks?** Fixing one case while making every unrelated task read or write more is not an improvement.
 
-Do not claim more than you ran. A structural test does not show that agents behave better. When a study or protocol release strengthens, narrows, or refutes a cross-batch claim, follow the maintenance contract at the top of [paper/LIVING-PAPER.md](https://huangpufan.github.io/papers/ssot-context/) to frame the claim upfront and update the affected passage in place with direct links to the tracked report and frozen result.
+Do not claim more than you ran. A structural test does not show that agents behave better. When a study or protocol release strengthens, narrows, or refutes a cross-batch claim, frame the claim upfront and document both the frozen benchmark receipt and honest boundaries.
 
 ### Writing a SKILL.md
 

@@ -26,4 +26,4 @@ For `tools/` changes, run the corresponding `tests/test-*.py` suite (see [CONTRI
 - `VERSION`, `plugin.json`, and `skills/ssot-preflight/SKILL.md` `metadata.protocol_version` must match (enforced by CI).
 - `skills/*/SKILL.md` and `references/*.md` stay in English for routing accuracy; `skills/ssot-bootstrap/assets/templates/{en,zh}/` maintain filename parity.
 - `README.md` and `README.zh.md` maintain matching heading outlines and shared external links.
-- Cross-system benchmarks live in [context-arena](https://github.com/huangpufan/context-arena); frozen empirical technical reports live at [huangpufan.github.io/papers/ssot-context](https://huangpufan.github.io/papers/ssot-context/).
+- Cross-system benchmarks live in [context-arena](https://github.com/huangpufan/context-arena).

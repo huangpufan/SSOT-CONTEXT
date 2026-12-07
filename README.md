@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/huangpufan/SSOT-CONTEXT/actions/workflows/ci.yml/badge.svg)](https://github.com/huangpufan/SSOT-CONTEXT/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE) [![Agents](https://img.shields.io/badge/agents-70%2B-purple)](#supported-agents) [![Stars](https://img.shields.io/github/stars/huangpufan/SSOT-CONTEXT?style=social)](https://github.com/huangpufan/SSOT-CONTEXT/stargazers)
 
-[English](./README.md) · [中文](./README.zh.md) · [Quickstart](#quickstart) · [Install guide](./INSTALL.md) · [Design](./DESIGN.md) · [Technical report](https://huangpufan.github.io/papers/ssot-context/) · [ContextArena](https://github.com/huangpufan/context-arena) · [Version](./VERSION) · [Changelog](./CHANGELOG.md)
+[English](./README.md) · [中文](./README.zh.md) · [Quickstart](#quickstart) · [Install guide](./INSTALL.md) · [Design](./DESIGN.md) · [ContextArena](https://github.com/huangpufan/context-arena) · [Version](./VERSION) · [Changelog](./CHANGELOG.md)
 
 </div>
 
@@ -25,7 +25,7 @@ Long-lived agent context usually fails in predictable, opposite ways. SSOT-CONTE
 | Heavy doc governance | Status ledgers and completeness checklists become paperwork nobody keeps current (our own v2 proved this). | Only the entry file is required; existing docs stay owners; machines check structure while people own truth. |
 | Prompt-only rules | Agents sometimes skip end-of-turn checks or quietly overwrite an earlier decision under task pressure. | Confirmed invariants are mechanically guarded by [`ssot-check.py`](./skills/ssot-doctor/assets/scripts/ssot-check.py) and optional zero-token Git/Claude/Codex hooks. |
 
-Every protocol change is gated by CI context budgets and paired trials against ordinary maintained docs — ideas that cost more than they earn are withdrawn rather than stacked (see [DESIGN.md](./DESIGN.md) and the [living technical paper](https://huangpufan.github.io/papers/ssot-context/)).
+Every protocol change is gated by CI context budgets and paired trials against ordinary maintained docs — ideas that cost more than they earn are withdrawn rather than stacked (see [DESIGN.md](./DESIGN.md) and [ContextArena](https://github.com/huangpufan/context-arena)).
 
 ## Quickstart
 
@@ -208,7 +208,7 @@ Updating preserves symlinked installs, never rewrites your context documents, an
 
 ## Honest boundaries
 
-- **Empirical trials and token overhead.** Across frozen Terra evaluations (distinct batches, not directly causal across versions): in Stage 4 (`v5.32`), SSOT passed 52/60 cases (1/4 handoff chains) vs a handwritten `AGENTS.md` at 51/60 with lower token cost and more safety gates; in Stage 5 (`v5.33-rc`), SSOT reached 59/60 overall, 55/56 safety gates, and 3/4 8-shift chains vs handwritten `AGENTS.md` (54/60, 50/56, 2/4), while still carrying a +18.4% `eff01` (+5.8% `eff10`) routine prompt overhead; in `v5.34`, dual-host nested multi-layer trials reached 31/32 full pass (32/32 writer) with 0/40 flat-repo false triggers, while real cross-week net savings and coverage outside Codex/DSH remain open. [Technical report](https://huangpufan.github.io/papers/ssot-context/) · [ContextArena benchmarks](https://github.com/huangpufan/context-arena)
+- **Empirical trials and token overhead.** Across frozen Terra evaluations (distinct batches, not directly causal across versions): in Stage 4 (`v5.32`), SSOT passed 52/60 cases (1/4 handoff chains) vs a handwritten `AGENTS.md` at 51/60 with lower token cost and more safety gates; in Stage 5 (`v5.33-rc`), SSOT reached 59/60 overall, 55/56 safety gates, and 3/4 8-shift chains vs handwritten `AGENTS.md` (54/60, 50/56, 2/4), while still carrying a +18.4% `eff01` (+5.8% `eff10`) routine prompt overhead; in `v5.34`, dual-host nested multi-layer trials reached 31/32 full pass (32/32 writer) with 0/40 flat-repo false triggers, while real cross-week net savings and coverage outside Codex/DSH remain open. [ContextArena benchmarks](https://github.com/huangpufan/context-arena)
 - **No background collection or host enforcement.** Skills act only when the agent loads them and sees the input; they cannot delete copies outside their reach (Git history, backups, provider logs) or override host file permissions.
 - **Prompt-only compliance ceiling.** Prompt-only workflows cannot guarantee 100% closeout adherence on every host, nor automatically sync copied instruction blocks or Git-tracked project skills across Git worktrees — pair with `--sync-block`, global or symlinked installs, topic shards, and optional zero-token Git/Claude/Codex hooks where hard gates matter (real-session audit).
 - **Decision authority and restricted sources.** Handovers follow the project's decision authority while retaining prior attribution and unique rationale ([decision evidence](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)); restricted sources support metadata-only withdrawal ([source integration](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)) and file-scoped checks with `--owners` ([selected checks](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)).
@@ -220,7 +220,6 @@ Updating preserves symlinked installs, never rewrites your context documents, an
 |---|---|
 | [Install guide](./INSTALL.md) & [maintenance reference](./docs/2026-11-24-install-maintenance.md) | Fresh setup, instruction-block sync, upgrades, removal, symlinks, zero-token hooks, and interrupted-install recovery. |
 | [Design](./DESIGN.md) | Why the bundle is shaped this way, why v2 collapsed, and what v3 removed. |
-| [Living technical paper](https://huangpufan.github.io/papers/ssot-context/) | Cross-batch empirical narrative (Chinese with English reader guide): what live sessions and paired trials proved, and which intuitive optimizations were falsified and withdrawn. |
 | [Memory model](./skills/ssot-preflight/references/memory-model.md), [space model](./skills/ssot-preflight/references/context-spaces.md), [nested spaces](./skills/ssot-preflight/references/nested-spaces.md) & [writing guide](./skills/ssot-preflight/references/writing-memory.md) | Authoritative specifications for development format 4 (`SSOT/`), general format 5, nested multi-layer workspaces, and writing for a cold reader. |
 | [Evolving research & creative spaces](./docs/2026-11-14-evolving-research-and-creative-projects.md) | Practical examples for format-5 general context spaces (Chinese guide). |
 | [Benchmarks & release studies](https://github.com/huangpufan/context-arena) | Reproducible reading and cold-handoff harness, plain-docs controls, route review, and external research roadmap. |
