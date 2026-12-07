@@ -814,10 +814,14 @@ printf '# Paper\n\nClaim 〔1〕.\n\n## 参考文献\n\n〔1〕 Ref one.\n\n〔2
 check_living_paper_citations "$PROBE_DIR/paper-unused.md" >/dev/null 2>&1 &&
   fail "living-paper citation check accepted unused bibliography entry" ||
   pass "living-paper citation check rejects unused bibliography entry"
-if PAPER_ERR="$(check_living_paper_citations "$PROJECT_ROOT/paper/LIVING-PAPER.md" 2>&1)"; then
-  pass "paper/LIVING-PAPER.md inline 〔N〕 citations match bibliography 1-to-1"
+if [[ -f "$PROJECT_ROOT/paper/LIVING-PAPER.md" ]]; then
+  if PAPER_ERR="$(check_living_paper_citations "$PROJECT_ROOT/paper/LIVING-PAPER.md" 2>&1)"; then
+    pass "paper/LIVING-PAPER.md inline 〔N〕 citations match bibliography 1-to-1"
+  else
+    fail "paper/LIVING-PAPER.md citation check failed: $PAPER_ERR"
+  fi
 else
-  fail "paper/LIVING-PAPER.md citation check failed: $PAPER_ERR"
+  pass "paper/LIVING-PAPER.md managed in dev/research portal (skipped in slim bundle)"
 fi
 
 # 6. Protocol text read by agents stays in English (inline code may quote
