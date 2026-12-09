@@ -24,24 +24,31 @@ from types import ModuleType
 TOOLS = Path(__file__).resolve().parent
 
 
+def _load_common():
+    path = TOOLS / '_ssot_common.py'
+    mod = ModuleType('_ssot_common')
+    mod.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), 'exec'), mod.__dict__)
+    return mod
+
+
+_COMMON = _load_common()
+
+
 def load_source(path):
-    module = ModuleType(path.stem)
-    module.__file__ = str(path)
-    exec(compile(path.read_bytes(), str(path), 'exec'), module.__dict__)
-    return module
+    return _COMMON.load_sibling(path.parent, path.name)
 
 
-# The shard planner already loads the survey tool for its confined Tree.
 shard = load_source(TOOLS / 'ssot-shard.py')
-survey = shard._SURVEY
+links = load_source(TOOLS / 'ssot-backlinks.py')
 impact = load_source(TOOLS / 'ssot-impact.py')
-Scope, entry_path, links = impact.Scope, impact.entry_path, impact.links
-_doctor_path = survey._COMMON.find_checker(TOOLS)
+Scope, entry_path = impact.Scope, impact.entry_path
+_doctor_path = _COMMON.find_checker(TOOLS)
 if _doctor_path is None:
     raise FileNotFoundError('ssot-check.py not found')
 doctor = load_source(_doctor_path)
 
-SKIP = survey.EXCLUDE | {'.ssh', '.aws', '.gnupg'}
+SKIP = set(_COMMON.TREE_EXCLUDE) | {'.ssh', '.aws', '.gnupg'}
 TOKEN = re.compile(r'(?<![\w-])[A-Z]{2,}-[0-9A-Z-]+(?![\w-])')
 PATH_WORD = re.compile(r'[\w@.+/-]+')
 SOURCE_EXT = set('c h cc hh cpp hpp cs fs go rs java kt kts scala groovy py pyw pyx '
@@ -89,7 +96,7 @@ def git_range(scope, watermark, since):
         if not re.fullmatch(r'gitdir: /[^\n]+/\.git/worktrees/[^/\n]+', pointer):
             raise ValueError('unsupported Git metadata pointer')
         directory = pointer.removeprefix('gitdir: ')
-        with closing(survey.Tree(directory)) as metadata:
+        with closing(_COMMON.Tree(directory)) as metadata:
             if metadata.read('gitdir').strip() != os.path.join(os.getcwd(), '.git'):
                 raise ValueError('unverified linked worktree')
     elif not stat.S_ISDIR(meta.st_mode):
@@ -314,10 +321,10 @@ class CommandTargets:
                 with os.fdopen(fd, 'rb') as stream:
                     info = os.fstat(fd)
                     if content:
-                        if info.st_size > survey.LIMIT:
+                        if info.st_size > _COMMON.TREE_LIMIT:
                             return 'unknown', None
-                        data = stream.read(survey.LIMIT + 1)
-                        if len(data) > survey.LIMIT:
+                        data = stream.read(_COMMON.TREE_LIMIT + 1)
+                        if len(data) > _COMMON.TREE_LIMIT:
                             return 'unknown', None
                         return 'present', data.decode()
                     return 'present', None
@@ -344,7 +351,7 @@ class CommandTargets:
                 try:
                     record = git('ls-tree', '-l', self.base, '--', ':(literal)' + path)
                     mode, kind, oid, size = record.partition(b'\t')[0].split()
-                    if mode in (b'100644', b'100755') and kind == b'blob' and int(size) <= survey.LIMIT:
+                    if mode in (b'100644', b'100755') and kind == b'blob' and int(size) <= _COMMON.TREE_LIMIT:
                         names = project_keys(git('cat-file', 'blob', oid.decode()).decode())
                 except (ValueError, AttributeError, TypeError, ImportError, OSError, subprocess.SubprocessError):
                     pass
@@ -586,10 +593,10 @@ def main():
     if args.all_layers and args.entry:
         parser.error('--all-layers cannot be combined with --entry')
     try:
-        excluded = ['/'.join(survey.Tree.parts(p.rstrip('/'))) for p in args.exclude]
+        excluded = ['/'.join(_COMMON.Tree.parts(p.rstrip('/'))) for p in args.exclude]
         if args.entry:
-            survey.Tree.parts(args.entry)
-        with closing(survey.Tree.from_scan_root(args.root or args.directory or '.')) as tree:
+            _COMMON.Tree.parts(args.entry)
+        with closing(_COMMON.Tree.from_scan_root(args.root or args.directory or '.')) as tree:
             os.fchdir(tree.fd)
             scope_cls = impact.Corpus if args.commands or args.commands_only else Scope
             if args.all_layers:

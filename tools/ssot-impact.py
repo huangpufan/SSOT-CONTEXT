@@ -17,18 +17,23 @@ import sys
 from types import ModuleType
 
 
-def sibling(name):
-    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), name)
-    module = ModuleType(name)
-    module.__file__ = path
+def _load_common():
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), '_ssot_common.py')
+    mod = ModuleType('_ssot_common')
+    mod.__file__ = path
     with open(path, 'rb') as stream:
-        exec(compile(stream.read(), path, 'exec'), module.__dict__)
-    return module
+        exec(compile(stream.read(), path, 'exec'), mod.__dict__)
+    return mod
 
 
-survey = sibling('ssot-survey.py')
-links = sibling('ssot-backlinks.py')
-SKIP = survey.EXCLUDE | {'.ssh', '.aws', '.gnupg'}
+_COMMON = _load_common()
+
+
+def sibling(name):
+    return _COMMON.load_sibling(os.path.dirname(os.path.realpath(__file__)), name)
+
+
+SKIP = set(_COMMON.TREE_EXCLUDE) | {'.ssh', '.aws', '.gnupg'}
 class Scope:
     def __init__(self, tree, excluded):
         self.tree = tree
@@ -161,27 +166,22 @@ class Corpus(Scope):
         return files
 
 
-COLD = re.compile(r'^ {0,3}#{2,6}\s+(?:(?:history|archive)\s*[(（]\s*cold\s*[)）]|'
-                  r'(?:历史记录|历史归档)\s*[(（]\s*冷读\s*[)）])(?:\s*[:：—-].*)?\s*#*\s*$', re.I)
 SETEXT_H2 = re.compile(r'^ {0,3}-+[ \t]*$')
 
 
 def markdown_doc(path, text):
     """Return warm numbered lines and normalized local link evidence."""
-    common = survey._COMMON
+    common = _COMMON
     fm = common.front_matter(text)
     tier = fm.get('ssot_tier', '').lower()
-    if tier not in common.WARM_TIERS and (
-            tier == 'cold'
-            or set(path.lower().split('/')[:-1]) & {'archive', 'archives', 'history', 'decisions'}
-            or re.search(r'(?:^|/|[-_])(?:archive|history|retired)\.md$', path, re.I)):
+    if tier not in common.WARM_TIERS and (tier == 'cold' or common.is_cold_path(path)):
         return [], []
-    visible = links.iter_visible_lines(text)
+    visible = _COMMON.iter_visible_lines(text)
     sp = None
     if 'ssot:cold' in text.lower():
         # Reuse the search parser so literal examples never terminate a document.
         sp = search_parser()
-        visible = sp.visible_with_markers(text, links)
+        visible = sp.visible_with_markers(text, _COMMON)
     warm = []
     cold_by_heading = False
     cold_marker_depth = 0
@@ -195,7 +195,7 @@ def markdown_doc(path, text):
                 cold_marker_depth -= 1
             continue
         in_cold = cold_by_heading or cold_marker_depth > 0
-        if not in_cold and COLD.match(line):
+        if not in_cold and (hm := common.ATX_RE.match(line)) and len(hm.group(1)) >= 2 and common.COLD_HEAD_RE.fullmatch((hm.group(2) or '').strip()):
             cold_by_heading = True
             continue
         if (not in_cold and warm and SETEXT_H2.fullmatch(line)
@@ -215,7 +215,7 @@ def markdown_doc(path, text):
         if not in_cold:
             warm.append((n, line, br))
     refs = {m[1].casefold(): m[2].strip('<>') for _, line, _ in warm
-            if (m := links.REFDEF_RE.match(line))}
+            if (m := _COMMON.REFDEF_RE.match(line))}
     edges = []
     ticks = 0
     for i, (n, line, br) in enumerate(warm):
@@ -224,16 +224,16 @@ def markdown_doc(path, text):
                 ticks = 0
             continue
         before = 0 if br else ticks
-        dests, ticks = links.scan_inline_links(line, before, warm, i)
+        dests, ticks = _COMMON.scan_inline_links(line, before, warm, i)
         if not before:
             bare = re.sub(r'(`+).*?\1', '', line)
-            if not links.REFDEF_RE.match(bare):
+            if not _COMMON.REFDEF_RE.match(bare):
                 for label, alias in re.findall(r'(?<!!)\[([^\]]+)\](?:\[([^\]]*)\])?(?![\[(])', bare):
                     dest = refs.get((alias or label).casefold())
                     if dest:
                         dests.append(dest)
         for dest in dests:
-            target, _ = links.resolve_local_target(path, dest)
+            target, _ = _COMMON.resolve_local_target(path, dest)
             if target and target != path:
                 edges.append((n, target))
     return warm, edges
@@ -414,7 +414,7 @@ def analyze(scope, args, kind, query):
                 docs.add(target)
                 if target not in seen_entries and (target.endswith('/SSOT/README.md') or os.path.basename(target) == 'CONTEXT.md'):
                     t_text = read(target)
-                    if t_text and survey.meta(t_text, 'ssot_format') in ('4', '5'):
+                    if t_text and _COMMON.meta(t_text, 'ssot_format') in ('4', '5'):
                         entry_queue.append(target)
 
     rows = {}
@@ -473,7 +473,7 @@ def analyze(scope, args, kind, query):
             graph[target].append((path, n, 'backlink', path))
         if kind == 'invariant' and query in text:
             # Retired rows are discoverable only by their exact identifier.
-            for n, line, _ in links.iter_visible_lines(text):
+            for n, line, _ in _COMMON.iter_visible_lines(text):
                 cells = invariant_cells(line, query)
                 if cells and cells[4].strip(' `*').lower() == 'retired':
                     add(path, n, 'invariant_row', query, [path], 'retired')
@@ -536,9 +536,9 @@ def main(argv=None):
             raise ValueError('expected a positive limit and a valid query')
         for path in [*args.owner, *args.skill, *args.exclude, *(p for p in args.source if p != '.'),
                      *([args.entry] if args.entry else []), *([query] if kind == 'path' else [])]:
-            survey.Tree.parts(path)
+            _COMMON.Tree.parts(path)
         args.source = ['' if p == '.' else p for p in args.source]
-        with closing(survey.Tree.from_scan_root(args.root)) as tree:
+        with closing(_COMMON.Tree.from_scan_root(args.root)) as tree:
             scope = Corpus(tree, args.exclude)
             result = analyze(scope, args, kind, query)
     except (OSError, ValueError) as exc:
@@ -547,10 +547,10 @@ def main(argv=None):
         print(json.dumps(result, sort_keys=True))
     else:
         for r in result['results']:
-            print(links.sanitize_terminal(f"{r['path']}:{r['line']} {r['kind']} ({r['resolution']})"
-                                          + ' via ' + ' -> '.join(r['via'])))
+            print(_COMMON.safe(f"{r['path']}:{r['line']} {r['kind']} ({r['resolution']})"
+                               + ' via ' + ' -> '.join(r['via'])))
         for gap in result['gaps']:
-            print(links.sanitize_terminal(gap), file=sys.stderr)
+            print(_COMMON.safe(gap), file=sys.stderr)
         if not result['results']:
             print('No matches in the scanned scope.')
     return 3 if result['gaps'] else 0

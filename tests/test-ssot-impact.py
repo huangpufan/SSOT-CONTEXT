@@ -134,7 +134,7 @@ class Impact(unittest.TestCase):
     def test_replacement_between_selection_and_open(self):
         self.put('ops.md', 'ok')
         secret = self.put('restricted/doc.md', 'protected')
-        with closing(IMPACT['survey'].Tree.from_scan_root(self.root)) as tree:
+        with closing(IMPACT['_COMMON'].Tree.from_scan_root(self.root)) as tree:
             scope = IMPACT['Corpus'](tree, [])
             self.assertEqual(scope.collect(['ops.md'], lambda p: True), {'ops.md'})
             (self.root / 'ops.md').unlink()

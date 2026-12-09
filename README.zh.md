@@ -158,7 +158,7 @@ SSOT-CONTEXT 支持两种模式：
 
 | 工具 | 用途 | 配置 / 用法 |
 |---|---|---|
-| [`tools/ssot`](./tools/ssot) | 统一零 token CLI 入口，路由 `check`、`layers`、`search`、`impact`、`backlinks`、`drift`、`shard`、`survey`、`audit` 与 `sync-blocks`，支持 `--json`。 | 快速安装会把 `<agent>/ssot-tools/ssot` 放在技能目录旁（常驻上下文 +0 B）。用安装器打印的路径运行 `--help`，或在源码仓运行 `python3 tools/ssot --help`。`sync-blocks` 需在源码仓或直接通过 `install.sh` 执行（安装后的工具包会打印对应 `install.sh` 命令）。 |
+| [`tools/ssot`](./tools/ssot) | 统一零 token CLI 入口，路由 `check`、`layers`、`search`、`impact`、`backlinks`、`drift`、`shard`、`survey`、`audit` 与 `sync-blocks`，支持 `--json`。 | 快速安装默认在技能目录旁安装精简核心 `<agent>/ssot-tools/ssot`（含 `check`、`layers`、`search`，常驻上下文 +0 B）；传入 `--with-extra-tools` 可一并安装其余可选工具与钩子（`--upgrade` 自动保留）。`sync-blocks` 需在源码仓或通过 `install.sh` 执行。 |
 | [`tools/ssot-layers.py`](./tools/ssot-layers.py) | 零 token、`O_NOFOLLOW` 沙箱化的嵌套多层拓扑解析与递归检查器（按目标路径以 `O(depth)` 解析活跃层链并剪枝无关兄弟，核验 `parent:` 前置字段、环、未路由子层与同链重复不变量 ID）。 | 运行 `python3 tools/ssot-layers.py --help` 或 `ssot layers <path>` |
 | [`tools/ssot-precommit.sh`](./tools/ssot-precommit.sh) | 零 token Git 预提交守卫，对暂存的 context 变更运行 `ssot-check.py`（无关提交毫秒级跳过）。 | [预提交守卫配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-git-pre-commit-guard) |
 | [`tools/ssot-claude-hook.sh`](./tools/ssot-claude-hook.sh) | 零 token Claude Code `Stop` 与 `PreCompact` 钩子，提供回合结束机械检查与压缩前只读提醒。 | [Claude Code 钩子配置](./docs/2026-11-24-install-maintenance.md#optional-zero-token-claude-code-stop-and-precompact-hook) |

@@ -9,8 +9,6 @@ current readable contents. Exit 0 for a complete scan, 2 for usage, 3 for gaps.
 """
 import argparse
 from collections import Counter, defaultdict, namedtuple
-from contextlib import contextmanager
-from fnmatch import fnmatchcase
 from functools import lru_cache
 from itertools import islice
 import math
@@ -19,11 +17,16 @@ import re
 import runpy
 import stat
 import sys
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 
 def _load_common():
-    return SimpleNamespace(**runpy.run_path(os.path.join(os.path.dirname(os.path.realpath(__file__)), "_ssot_common.py")))
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "_ssot_common.py")
+    mod = ModuleType("_ssot_common")
+    mod.__file__ = path
+    with open(path, "rb") as stream:
+        exec(compile(stream.read(), path, "exec"), mod.__dict__)
+    return mod
 
 
 _COMMON = _load_common()
@@ -37,20 +40,18 @@ CACHE_MAGIC = b"SSOT search index v1\n"
 CJK = "\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af\u3040-\u30ff\uac00-\ud7a3"
 WORDS = re.compile(rf"[a-zA-Z]+(?:-[a-zA-Z0-9]+)*|[0-9]+|[{CJK}]+")
 CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[A-Z]+")
-SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+SETEXT = _COMMON.SETEXT_RE
 HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?)|$)(?:\s+#+)?\s*$")
 COLD_HEAD = _COMMON.COLD_HEAD_RE
 INV_ROW = _COMMON.INV_ROW_RE
 TABLE_DIVIDER = re.compile(r"\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*")
 CELL_BOUNDARY = re.compile(r"(?<!\\)\|")
-CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+CONTROLS = _COMMON.CONTROLS
 HUB_FRONT = re.compile(r"""^(?:ssot_format|ssot_register):\s*\S+""", re.I | re.M)
 ROOT_ENTRIES = {"readme.md", "context.md"}
 Section = namedtuple("Section", "path start_line end_line heading is_cold text body title active links is_register is_hub anchor")
 
-
-def safe(text):
-    return CONTROLS.sub(lambda m: ascii(m[0])[1:-1], text)
+safe = _COMMON.safe
 
 
 @lru_cache(maxsize=8192)
@@ -120,43 +121,10 @@ def counts(text):
     return short_counts(text) if len(text) <= 256 else Counter(tokens(text))
 
 
-def relative(value):
-    if not value or os.path.isabs(value) or ".." in value.split("/") or CONTROLS.search(value):
-        raise ValueError(f"expected a relative path without '..': {value!r}")
-    return os.path.normpath(value)
-
-
-@lru_cache(maxsize=1024)
-def cold_dir_path(path):
-    """Prune cold archive directories before opening them (opt-in via --include-cold)."""
-    parts = path.lower().split("/")
-    dirs = parts[:-1] if parts and parts[-1].endswith(".md") else parts
-    return any(p in {"decisions", "archive", "archives", "history", "历史记录"} or p.endswith("归档") for p in dirs)
-
-
-@lru_cache(maxsize=1024)
-def cold_path(path):
-    parts = path.lower().split("/")
-    name = parts[-1].removesuffix(".md")
-    return (any(p in {"decisions", "archive", "archives", "history", "历史记录"} or p.endswith("归档") for p in parts)
-            or name in {"history", "archive"} or name.endswith(("-history", "_history", "-archive", "_archive", "归档"))
-            or parts[-2:] == ["invariants", "retired.md"])
-
-
-def match_glob(path, pattern):
-    """A bare pattern matches a basename. In path patterns ** spans zero or more directories."""
-    if "/" not in pattern:
-        return fnmatchcase(os.path.basename(path), pattern)
-    parts = path.split("/")
-    positions = {0}
-    for component in pattern.split("/"):
-        if component == "**":
-            positions = set(range(min(positions), len(parts) + 1))
-        else:
-            positions = {i + 1 for i in positions if i < len(parts) and fnmatchcase(parts[i], component)}
-        if not positions:
-            return False
-    return len(parts) in positions
+relative = _COMMON.relative_path
+cold_dir_path = _COMMON.cold_dir_path
+cold_path = _COMMON.is_cold_path
+match_glob = _COMMON.match_glob
 
 
 def excluded(path, args):
@@ -171,44 +139,9 @@ def excluded(path, args):
     return bool(args.exclude) and any(match_glob(path, pat) for pat in args.exclude)
 
 
-@contextmanager
-def directory(base_fd, path):
-    """Pin each directory component before opening its child."""
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
-    fd = os.dup(base_fd)
-    try:
-        for part in path.split("/"):
-            if part in ("", "."):
-                continue
-            if part == "..":
-                raise ValueError("parent traversal is invalid")
-            child = os.open(part, flags, dir_fd=fd)
-            os.close(fd)
-            fd = child
-        yield fd
-    finally:
-        os.close(fd)
-
-
-@contextmanager
-def regular_file(parent, name, limit):
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-    fd = os.open(name, flags, dir_fd=parent)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
-            raise ValueError("expected a regular file within the size limit")
-        yield fd, info.st_size
-    finally:
-        os.close(fd)
-
-
-def read_file(parent, name, limit):
-    with regular_file(parent, name, limit) as (fd, size):
-        data = os.read(fd, size + 1)
-        if len(data) != size:
-            raise ValueError("file size changed during read")
-        return data
+directory = _COMMON.open_dir
+regular_file = _COMMON.open_regular
+read_file = _COMMON.read_regular
 
 
 def sources(root, args, errors):
@@ -250,18 +183,12 @@ def sources(root, args, errors):
 
 @lru_cache(maxsize=1)
 def layers_mod():
-    import runpy
-    from types import SimpleNamespace
-    return SimpleNamespace(**runpy.run_path(os.path.join(os.path.dirname(__file__), "ssot-layers.py")))
+    return _COMMON.load_sibling(os.path.dirname(os.path.realpath(__file__)), "ssot-layers.py", "ssot_layers")
 
 
-@lru_cache(maxsize=1)
 def markdown():
-    # The sibling CLI owns the Markdown visibility and explicit-link grammar.
-    # run_path executes its source without creating a tools/__pycache__.
-    import runpy
-    from types import SimpleNamespace
-    return SimpleNamespace(**runpy.run_path(os.path.join(os.path.dirname(__file__), "ssot-backlinks.py")))
+    """Return the shared CommonMark visibility and explicit-link helper."""
+    return _COMMON
 
 
 def active_row(line):

@@ -65,7 +65,7 @@ done
 python3 "$ssot_skills_dir/ssot-doctor/assets/scripts/ssot-check.py" --help >/dev/null
 ```
 
-Quickstart prints the installed CLI path. Run it from the directory you want to inspect, for example `python3 .agents/ssot-tools/ssot --help` for a Codex project install. The toolkit lives beside the skills and adds zero bytes to the always-loaded context. Pass `--no-tools` for a skills-only install or upgrade.
+Quickstart prints the installed CLI path. Run it from the directory you want to inspect, for example `python3 .agents/ssot-tools/ssot --help` for a Codex project install. Fresh installs copy the lean protocol-wired core toolkit (`check`, `layers`, `search`) beside the skills at zero always-loaded context bytes; pass `--with-extra-tools` to also install optional extra tools and hooks (preserved automatically on `--upgrade`), or `--no-tools` for a skills-only install or upgrade.
 
 Fresh installations copy the four lifecycle skills above so new workspaces avoid always-loaded catalog overhead from legacy compatibility shims (`ssot-audit`, `ssot-skill`). Pass `--with-legacy-shims` if older prompts invoke those names; `--upgrade` preserves them automatically when already present. Confirm templates are flattened into the selected language directly under `ssot-bootstrap/assets/templates/` (without `en/` and `zh/` subdirectories) and read `metadata.protocol_version` from the installed `ssot-preflight/SKILL.md`. Do not run an SSOT review or bootstrap as part of installation unless the user asked for it.
 

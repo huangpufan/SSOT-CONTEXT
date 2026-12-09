@@ -58,6 +58,7 @@ class Cli(unittest.TestCase):
 
     def test_installed_cli_from_consumer(self):
         env = dict(self.env, SOURCE_DIR=str(ROOT))
+        # 1. Default --quickstart installs the lean 4-file core toolkit (check, layers, search).
         install = subprocess.run(['bash', ROOT / 'install.sh', '--quickstart', '--agent', 'codex',
                                   '--scope', 'project', '--lang', 'en'], cwd=self.root,
                                  env=env, capture_output=True, timeout=20)
@@ -70,7 +71,28 @@ class Cli(unittest.TestCase):
         (self.work / 'owner.md').write_text('# Rules\nDispatchToken\n')
         (self.work / 'log.jsonl').write_text('')
         self.env['SSOT_SKILLS_DIR'] = str(self.root / 'absent')
-        for args in [('--help',), ('check', entry.name), ('layers',), ('search', 'DispatchToken'),
+        core_help = json.loads(self.call(sys.executable, hub, '--help', '--json').stdout)
+        self.assertEqual(set(core_help['commands']), {'check', 'layers', 'search'})
+        for args in [('check', entry.name), ('layers',), ('search', 'DispatchToken')]:
+            with self.subTest(core_args=args):
+                result = self.call(sys.executable, hub, *args, '--json')
+                self.assertEqual(result.returncode, 0, (result.stderr, result.stdout))
+                output = json.loads(result.stdout)
+                if args[0] == 'search':
+                    self.assertEqual(output['results'][0]['path'], 'owner.md')
+        # Uninstalled extra tools fail cleanly with an actionable opt-in hint.
+        extra_miss = self.call(sys.executable, hub, 'shard', entry.name, '--by-owner')
+        self.assertEqual(extra_miss.returncode, 3)
+        self.assertIn(b'--with-extra-tools', extra_miss.stderr)
+        # 2. --with-extra-tools installs all optional extra tools while still omitting sync-blocks from --help.
+        install_extra = subprocess.run(['bash', ROOT / 'install.sh', '--quickstart', '--with-extra-tools',
+                                        '--agent', 'codex', '--scope', 'project', '--lang', 'en'],
+                                       cwd=self.root, env=env, capture_output=True, timeout=20)
+        self.assertEqual(install_extra.returncode, 0, install_extra.stderr)
+        extra_help = json.loads(self.call(sys.executable, hub, '--help', '--json').stdout)
+        self.assertEqual(set(extra_help['commands']), {'audit', 'check', 'layers', 'shard', 'impact',
+                                                       'backlinks', 'drift', 'survey', 'search'})
+        for args in [('check', entry.name), ('layers',), ('search', 'DispatchToken'),
                      ('impact', '--path', 'owner.md'), ('drift', '--commands-only', '--entry', entry.name),
                      ('backlinks', '--source', entry.name, 'owner.md'), ('survey', '.'),
                      ('shard', entry.name, '--by-owner'), ('audit', '--host', 'codex', 'log.jsonl')]:

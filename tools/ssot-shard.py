@@ -17,15 +17,21 @@ import re
 import stat
 import subprocess
 import sys
+from types import ModuleType
 from urllib.parse import quote, unquote, urlsplit
 import uuid
 
-_SPEC = importlib.util.spec_from_file_location('ssot_survey', Path(__file__).with_name('ssot-survey.py'))
-_SURVEY = importlib.util.module_from_spec(_SPEC)
-# Source execution avoids importlib's bytecode writes during a dry run.
-exec(compile(_SPEC.loader.get_source('ssot_survey'), str(Path(__file__).with_name('ssot-survey.py')), 'exec'), _SURVEY.__dict__)
-Tree, visible, meta = _SURVEY.Tree, _SURVEY.visible, _SURVEY.meta
-_COMMON = _SURVEY._COMMON
+
+def _load_common():
+    path = Path(__file__).resolve().with_name('_ssot_common.py')
+    mod = ModuleType('_ssot_common')
+    mod.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), 'exec'), mod.__dict__)
+    return mod
+
+
+_COMMON = _load_common()
+Tree, visible, meta = _COMMON.Tree, _COMMON.visible_prose, _COMMON.meta
 HEADER = '| ID | Kind | Rule | Explained in | Status | Source |\n|---|---|---|---|---|---|\n'
 ID = _COMMON.ID_RE
 SCHEME = re.compile(r'^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//|/)')

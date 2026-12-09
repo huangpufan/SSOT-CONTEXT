@@ -1859,22 +1859,24 @@ else
 fi
 
 # Exercise both a normal install and the downloaded quickstart with one consumer.
+# Fresh installs ship the lean 4-file core toolkit; --with-extra-tools opts into extra tools/hooks.
 consumer="$SCENARIO2/project"
 for toolkit in "$CLAUDE_BASE/../ssot-tools" "$SCENARIO21/project/.claude/ssot-tools"; do
-  for file in ssot ssot-{layers,search,backlinks,impact,drift-scan,shard,survey,merge-driver,session-audit}.py \
-              ssot-{precommit,claude-hook,codex-hook,hook-common}.sh; do
-    cmp -s "$PROJECT_ROOT/tools/$file" "$toolkit/$file" || fail "incorrect installed $file in $toolkit"
+  for file in ssot _ssot_common.py ssot-layers.py ssot-search.py; do
+    cmp -s "$PROJECT_ROOT/tools/$file" "$toolkit/$file" || fail "incorrect installed core $file in $toolkit"
   done
+  assert_no_file "default install omits optional ssot-backlinks.py" "$toolkit/ssot-backlinks.py"
+  assert_no_file "default install omits optional ssot-precommit.sh" "$toolkit/ssot-precommit.sh"
   [[ -x "$toolkit/ssot" ]] || fail "installed CLI must be executable"
   expected_marker="$(printf 'SSOT-CONTEXT\n%s' "$(cat "$PROJECT_ROOT/VERSION")")"
   [[ "$(cat "$toolkit/.ssot-tools-owner")" == "$expected_marker" ]] || fail "incorrect toolkit marker"
   assert_no_file "release helper stays in checkout" "$toolkit/release-notes.py"
   assert_no_file "local link helper stays in checkout" "$toolkit/link-local.py"
   if (cd "$consumer" && python3 "$toolkit/ssot" --help && python3 "$toolkit/ssot" check SSOT &&
-       python3 "$toolkit/ssot" search --json SSOT) >"$WORK_ROOT/cli.log" 2>&1; then
-    pass "installed CLI help, check and search run from consumer"
+       python3 "$toolkit/ssot" layers --json && python3 "$toolkit/ssot" search --json SSOT) >"$WORK_ROOT/cli.log" 2>&1; then
+    pass "installed core CLI help, check, layers and search run from consumer"
   else
-    fail "installed CLI failed in consumer"; cat "$WORK_ROOT/cli.log"
+    fail "installed core CLI failed in consumer"; cat "$WORK_ROOT/cli.log"
   fi
 done
 
@@ -1886,6 +1888,10 @@ tools_install() (
   HOME="$WORK_ROOT/tools-home" SOURCE_DIR="$PROJECT_ROOT" "$BASH" "$INSTALLER" \
     --agent codex --scope project --lang en --yes "$@"
 )
+if tools_install --quickstart --no-tools --with-extra-tools >"$WORK_ROOT/conflict" 2>&1; then
+  fail "--no-tools and --with-extra-tools should fail"
+fi
+assert_grep "mutually exclusive tools flags rejected" "$WORK_ROOT/conflict" "cannot be combined"
 tools_install --quickstart --no-tools >/dev/null || fail "skills-only installation failed"
 assert_no_dir "fresh --no-tools skips companion" "$toolkit"
 skills_dir="$tools_project/.agents/skills"
@@ -1900,11 +1906,23 @@ assert_grep "foreign toolkit survives uninstall" "$toolkit/data" "^foreign$"
 mv "$toolkit" "$tools_project/foreign"
 tools_install --quickstart >"$WORK_ROOT/installed" || fail "toolkit installation failed"
 assert_grep "completion shows runnable CLI" "$WORK_ROOT/installed" "ssot-tools/ssot --help"
+assert_no_file "fresh quickstart omits extra tools" "$toolkit/ssot-impact.py"
 echo stale > "$toolkit/ssot"
 tools_install --upgrade --no-tools >/dev/null || fail "skills-only upgrade failed"
 assert_grep "skills-only upgrade preserves prior tool" "$toolkit/ssot" "^stale$"
 tools_install --upgrade >/dev/null || fail "toolkit upgrade failed"
 cmp -s "$PROJECT_ROOT/tools/ssot" "$toolkit/ssot" || fail "upgrade did not refresh CLI"
+assert_no_file "core-only upgrade stays core-only" "$toolkit/ssot-impact.py"
+# Opt into extra tools and verify upgrade preserves them automatically.
+tools_install --upgrade --with-extra-tools >/dev/null || fail "--with-extra-tools upgrade failed"
+for file in ssot _ssot_common.py ssot-{layers,search,backlinks,impact,drift-scan,shard,survey,merge-driver,session-audit}.py \
+            ssot-{precommit,claude-hook,codex-hook,hook-common}.sh; do
+  cmp -s "$PROJECT_ROOT/tools/$file" "$toolkit/$file" || fail "missing extra tool $file after --with-extra-tools"
+done
+echo stale > "$toolkit/ssot-impact.py"
+tools_install --upgrade >/dev/null || fail "plain upgrade after --with-extra-tools failed"
+cmp -s "$PROJECT_ROOT/tools/ssot-impact.py" "$toolkit/ssot-impact.py" || fail "upgrade did not preserve and refresh extra tools"
+pass "--with-extra-tools install and upgrade auto-preservation"
 mkdir "$skills_dir/ssot-extra"
 tools_install --uninstall >/dev/null || fail "uninstall with remaining SSOT skill failed"
 assert_file "remaining SSOT skill retains toolkit" "$toolkit/ssot"

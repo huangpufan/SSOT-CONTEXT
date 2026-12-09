@@ -55,6 +55,8 @@ Detailed shared material belongs in a reference, read at the point of use. `SKIL
 | `ssot-check.py` | 100 KiB |
 | All bundle scripts (`skills/*/assets/scripts/*.py`) | 128 KiB |
 | All of `skills/` | 312 KiB |
+| Core shipped `ssot-tools/` (`ssot`, `_ssot_common.py`, `ssot-layers.py`, `ssot-search.py`) | 120 KiB |
+| All `tools/` scripts (outside `skills/`, `+0 B` always-loaded) | 320 KiB |
 
 Following the Stage 5 real-session audit, the CI budget ruler separates always-loaded prompt surfaces (core-4/full-6 discovery catalogs and managed adapter blocks), model-read protocol text (exhaustively partitioned into hot-path core-4 + daily references and conditional/cold branches including opt-in legacy shims, plus runtime assets), and non-model-read executable scripts. Models run `ssot-check.py` and `context-source.py` via CLI rather than loading their source into context, so the executable script ceilings were decoupled from model-read text while keeping v3's anti-400KB-linter boundary. The checker ceiling rose from 96 to 100 KiB in 5.25; all bundle scripts remain capped at 128 KiB. In `5.23`, the hot-path (`10,200` words), conditional/cold (`11,600` words), runtime-asset (`184 KiB`), and disjoint `skills/` total (`312 KiB = 184 KiB + 128 KiB`) ceilings were dynamically adjusted based on two-round frozen counterbalanced paired trial evidence (5.23 auto-compaction and layering study and [CHANGELOG.md](./CHANGELOG.md)), while always-loaded prompt surfaces (catalogs, managed blocks), `SKILL.md` entrypoints, templates, and executable script caps were unchanged in that release.
 

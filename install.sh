@@ -32,6 +32,28 @@ BUNDLE_SKILLS=(
   "${CORE_SKILLS[@]}"
   "${SHIM_SKILLS[@]}"
 )
+# Protocol-wired core toolkit installed by default beside skills (+0 B resident).
+CORE_TOOLS=(
+  "ssot"
+  "_ssot_common.py"
+  "ssot-layers.py"
+  "ssot-search.py"
+)
+# Optional extra tools and hooks; omitted on fresh installs unless
+# --with-extra-tools is passed, preserved automatically on upgrade.
+EXTRA_TOOLS=(
+  "ssot-backlinks.py"
+  "ssot-impact.py"
+  "ssot-drift-scan.py"
+  "ssot-shard.py"
+  "ssot-survey.py"
+  "ssot-merge-driver.py"
+  "ssot-session-audit.py"
+  "ssot-precommit.sh"
+  "ssot-claude-hook.sh"
+  "ssot-codex-hook.sh"
+  "ssot-hook-common.sh"
+)
 # Bundle-level companion files, installed only when the source ships them.
 # Since 3.0 the bundle ships none (SKILL_STYLE.md moved into CONTRIBUTING.md);
 # older sources installed with --ref still do. An installed companion the
@@ -66,6 +88,7 @@ ARG_REF=""
 ARG_ALLOW_MIRROR=0
 ARG_LEGACY_SHIMS=0
 ARG_NO_TOOLS=0
+ARG_EXTRA_TOOLS=0
 ARG_RECURSIVE=0
 ARG_BLOCK_FILE=""
 ARG_ENTRY=""
@@ -2068,15 +2091,27 @@ tools_dir_is_owned() {
     [[ "$(head -n 1 "$marker")" == "SSOT-CONTEXT" ]]
 }
 
+tools_dir_has_extras() {
+  local dir="$1" file
+  tools_dir_is_owned "$dir" || return 1
+  for file in "${EXTRA_TOOLS[@]}"; do
+    [[ ! -e "$dir/$file" ]] || return 0
+  done
+  return 1
+}
+
 stage_tools() {
+  local include_extra="${1:-0}"
   local source="$SOURCE_DIR/tools" dest="$INSTALL_STAGE/ssot-tools" file
   mkdir "$dest"
-  for file in ssot _ssot_common.py ssot-{layers,search,backlinks,impact,drift-scan,shard,survey,merge-driver,session-audit}.py; do
+  for file in "${CORE_TOOLS[@]}"; do
     cp "$source/$file" "$dest/"
   done
-  for file in ssot-{precommit,claude-hook,codex-hook,hook-common}.sh; do
-    [[ ! -f "$source/$file" ]] || cp "$source/$file" "$dest/"
-  done
+  if [[ "$include_extra" -eq 1 ]]; then
+    for file in "${EXTRA_TOOLS[@]}"; do
+      [[ ! -f "$source/$file" ]] || cp "$source/$file" "$dest/"
+    done
+  fi
   chmod +x "$dest/ssot"
   printf 'SSOT-CONTEXT\n%s\n' "$VERSION" > "$dest/.ssot-tools-owner"
 }
@@ -2261,9 +2296,12 @@ copy_bundle() {
     cp "$SOURCE_DIR/skills/$companion" "$stage/$companion"
   done
 
-  local install_tools=0
+  local install_tools=0 include_extra_tools=0
   if [[ "$ARG_NO_TOOLS" -eq 0 && -f "$SOURCE_DIR/tools/ssot" ]]; then
-    stage_tools
+    if [[ "$ARG_EXTRA_TOOLS" -eq 1 ]] || tools_dir_has_extras "$TOOLS_DIR"; then
+      include_extra_tools=1
+    fi
+    stage_tools "$include_extra_tools"
     install_tools=1
   fi
 
@@ -2537,6 +2575,8 @@ OPTIONS:
   --allow-mirror            Allow fallback to the third-party gh-proxy.com mirror
                             if GitHub is unreachable (disabled by default)
   --no-tools                Install or upgrade skills only, leaving any existing toolkit in place
+  --with-extra-tools        Also install optional extra tools and hook scripts into ssot-tools/
+                            (omitted on fresh installs; preserved automatically on upgrade)
   --with-legacy-shims       Also install ssot-audit and ssot-skill compatibility shims
                             (omitted on fresh installs; preserved automatically on upgrade)
   --yes, -y                 Skip confirmation
@@ -2557,7 +2597,7 @@ OPTIONS:
 
 ENVIRONMENT:
   SSOT_AGENT, SSOT_SCOPE, SSOT_LANG, SSOT_UI_LANG, SSOT_REF
-  SSOT_YES=1, SSOT_NONINTERACTIVE=1, SSOT_LEGACY_SHIMS=1, SSOT_ALLOW_MIRROR=1
+  SSOT_YES=1, SSOT_NONINTERACTIVE=1, SSOT_LEGACY_SHIMS=1, SSOT_EXTRA_TOOLS=1, SSOT_ALLOW_MIRROR=1
   SOURCE_DIR                Local source checkout (skip git clone)
   SSOT_CONTEXT_REPO_URL     Source repository override
   SSOT_SKILL_REPO_URL       Legacy fallback for SSOT_CONTEXT_REPO_URL
@@ -2614,6 +2654,8 @@ parse_args() {
         ARG_ALLOW_MIRROR=1; shift ;;
       --no-tools)
         ARG_NO_TOOLS=1; shift ;;
+      --with-extra-tools)
+        ARG_EXTRA_TOOLS=1; shift ;;
       --with-legacy-shims)
         ARG_LEGACY_SHIMS=1; shift ;;
       --ui-lang)
@@ -2680,6 +2722,7 @@ parse_args() {
   [[ "${SSOT_YES:-0}" == "1" ]] && ARG_YES=1
   [[ "${SSOT_NONINTERACTIVE:-0}" == "1" ]] && ARG_NONINTERACTIVE=1
   [[ "${SSOT_LEGACY_SHIMS:-0}" == "1" ]] && ARG_LEGACY_SHIMS=1
+  [[ "${SSOT_EXTRA_TOOLS:-0}" == "1" ]] && ARG_EXTRA_TOOLS=1
   [[ "${SSOT_ALLOW_MIRROR:-0}" == "1" ]] && ARG_ALLOW_MIRROR=1
 
   # Quickstart: fill defaults for fields the user did not pass.
@@ -2702,6 +2745,9 @@ parse_args() {
     ARG_YES=1
   fi
 
+  if [[ "$ARG_NO_TOOLS" -eq 1 && "$ARG_EXTRA_TOOLS" -eq 1 ]]; then
+    die "--no-tools and --with-extra-tools cannot be combined"
+  fi
   if [[ "$ARG_RECURSIVE" -eq 1 && "$MODE" != "check-all" && "$MODE" != "sync-all" ]]; then
     die "--recursive is only valid with --check-all or --sync-all"
   fi

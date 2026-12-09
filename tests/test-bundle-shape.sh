@@ -1103,19 +1103,26 @@ m = re.search(r"^stage_tools\(\)\s*\{(.*?)^\}", install_text, re.M | re.S)
 if not m:
     print("stage_tools() not found")
     sys.exit(1)
-cleaned = "\n".join(line.split("#", 1)[0] for line in m.group(1).splitlines())
+body = "\n".join(line.split("#", 1)[0] for line in m.group(1).splitlines())
+arrays = {}
+for am in re.finditer(r"^\s*([A-Z_]+_TOOLS)=\((.*?)\)", install_text, re.M | re.S):
+    aclean = "\n".join(line.split("#", 1)[0] for line in am.group(2).splitlines())
+    arrays[am.group(1)] = re.findall(r'"([^"]+)"', aclean)
 packaged = set()
-for lm in re.finditer(r"\bfor\s+file\s+in\s+([^;]+);\s*do\b(.*?)\bdone\b", cleaned, re.S):
+for lm in re.finditer(r"\bfor\s+file\s+in\s+([^;]+);\s*do\b(.*?)\bdone\b", body, re.S):
     if not re.search(r'\bcp\s+"\$source/\$file"\s+"\$dest/"', lm.group(2)):
         continue
     for tok in lm.group(1).split():
-        if "{" in tok and "}" in tok:
+        arr_m = re.fullmatch(r'"\$\{([A-Z_]+_TOOLS)\[@\]\}"', tok)
+        if arr_m:
+            packaged.update(arrays.get(arr_m.group(1), ()))
+        elif "{" in tok and "}" in tok:
             bm = re.fullmatch(r"([^{]*)\{([^}]+)\}([^}]*)", tok)
             if bm:
                 for alt in bm.group(2).split(","):
                     packaged.add(bm.group(1) + alt + bm.group(3))
         else:
-            packaged.add(tok)
+            packaged.add(tok.strip('"\''))
 # Exclude maintainer-only checkout scripts not shipped in ssot-tools/.
 checkout_only = {"link-local.py", "release-notes.py"}
 expected = {
@@ -1133,9 +1140,12 @@ mkdir -p "$PROBE_TOOLS"
 printf '# helper\n' > "$PROBE_TOOLS/_unpacked_helper.py"
 check_stage_tools_sync "$PROBE_TOOLS" "$PROJECT_ROOT/install.sh" >/dev/null && fail "stage_tools sync check accepted an unpackaged tools helper" || pass "stage_tools sync check rejects an unpackaged tools helper"
 cat > "$PROBE_DIR/install-commented.sh" <<'SH'
+CORE_TOOLS=(
+  # "_unpacked_helper.py"
+  "ssot"
+)
 stage_tools() {
-  # _unpacked_helper.py
-  for file in ssot; do
+  for file in "${CORE_TOOLS[@]}"; do
     cp "$source/$file" "$dest/"
   done
 }
@@ -1145,6 +1155,30 @@ if UNPACKED_TOOLS="$(check_stage_tools_sync "$PROJECT_ROOT/tools" "$PROJECT_ROOT
   pass "install.sh stage_tools() packages every shippable tools/ runtime script"
 else
   fail "tools/ script(s) missing from install.sh stage_tools(): $UNPACKED_TOOLS"
+fi
+
+check_tools_common_adoption() {
+  python3 -B - "$1" <<'PY'
+import pathlib, sys
+tools_dir = pathlib.Path(sys.argv[1])
+exempt = {"ssot-session-audit.py"}
+missing = []
+for p in sorted(tools_dir.glob("ssot-*.py")):
+    if p.name in exempt:
+        continue
+    if "_ssot_common.py" not in p.read_text(encoding="utf-8"):
+        missing.append(p.name)
+if missing:
+    print(", ".join(missing))
+    sys.exit(1)
+PY
+}
+printf '# standalone duplicate\n' > "$PROBE_TOOLS/ssot-rogue.py"
+check_tools_common_adoption "$PROBE_TOOLS" >/dev/null && fail "tools common check accepted a tool bypassing _ssot_common.py" || pass "tools common check rejects a tool bypassing _ssot_common.py"
+if ROGUE_TOOLS="$(check_tools_common_adoption "$PROJECT_ROOT/tools")"; then
+  pass "every repository tools/ssot-*.py script reuses _ssot_common.py"
+else
+  fail "tools/ script(s) bypassing _ssot_common.py: $ROGUE_TOOLS"
 fi
 
 # 9. Budgets. These guard the always-loaded cost surface (skill catalog and
@@ -1252,6 +1286,17 @@ if TOTAL_BYTES="$(git -C "$PROJECT_ROOT" ls-files -co --exclude-standard -z -- s
   budget "skills/ total" "$TOTAL_BYTES" 319488 bytes
 else
   fail "could not measure the runtime files in skills/"
+fi
+CORE_TOOLS_BYTES="$(bytes \
+  "$PROJECT_ROOT/tools/ssot" \
+  "$PROJECT_ROOT/tools/_ssot_common.py" \
+  "$PROJECT_ROOT/tools/ssot-layers.py" \
+  "$PROJECT_ROOT/tools/ssot-search.py")"
+budget "core shipped ssot-tools/ (default quickstart)" "$CORE_TOOLS_BYTES" 122880 bytes
+if TOOLS_BYTES="$(git -C "$PROJECT_ROOT" ls-files -co --exclude-standard -z -- tools | xargs -0 cat | wc -c)" && (( TOOLS_BYTES > 0 )); then
+  budget "all tools/ scripts" "$TOOLS_BYTES" 327680 bytes
+else
+  fail "could not measure tools/ scripts"
 fi
 
 echo

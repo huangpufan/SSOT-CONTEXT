@@ -23,16 +23,33 @@ from pathlib import Path
 import re
 import stat
 import sys
-from urllib.parse import unquote
+from types import ModuleType
 
-FENCE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
-BQ_FENCE_RE = re.compile(r"^[ ]{0,3}>[ \t]*(`{3,}|~{3,})(.*)$")
-ATX_RE = re.compile(r"^[ ]{0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
-SETEXT_RE = re.compile(r"^[ ]{0,3}(=+|-+)[ \t]*$")
-REFDEF_RE = re.compile(r"^[ ]{0,3}\[(?!\^)([^\]]+)\]:[ \t]*(<[^>\n]+>|[^\s]+)")
-SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+
+def _load_common():
+    path = Path(__file__).resolve().with_name("_ssot_common.py")
+    mod = ModuleType("_ssot_common")
+    mod.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), "exec"), mod.__dict__)
+    return mod
+
+
+_COMMON = _load_common()
+
+FENCE_RE = _COMMON.FENCE_RE
+BQ_FENCE_RE = _COMMON.BQ_FENCE_RE
+ATX_RE = _COMMON.ATX_RE
+SETEXT_RE = _COMMON.SETEXT_RE
+REFDEF_RE = _COMMON.REFDEF_RE
+SCHEME_RE = _COMMON.SCHEME_RE
 CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 MAX_SOURCE_BYTES = 16 * 1024 * 1024  # 16 MiB safety cap per caller-declared source
+
+strip_html_comments_line = _COMMON.strip_html_comments_line
+iter_visible_lines = _COMMON.iter_visible_lines
+parse_destination = _COMMON.parse_destination
+scan_inline_links = _COMMON.scan_inline_links
+resolve_local_target = _COMMON.resolve_local_target
 
 
 def sanitize_terminal(text: str) -> str:
@@ -46,290 +63,6 @@ def clean_heading(raw: str) -> str:
     text = re.sub(r"(\*\*|\*)(\S(?:.*?\S)?)\1", r"\2", text)
     text = re.sub(r"(?<!\w)(__|_)(\S(?:.*?\S)?)\1(?!\w)", r"\2", text)
     return re.sub(r"<[^>]+>", "", text).strip()
-
-
-def _find_matching_ticks_in_line(line: str, pos: int, run_len: int) -> int:
-    """Return index of an exact run_len backtick run at or after pos, or -1."""
-    n = len(line)
-    k = pos
-    while k < n:
-        if line[k] == "`":
-            m = k
-            while m < n and line[m] == "`":
-                m += 1
-            if (m - k) == run_len:
-                return k
-            k = m
-        else:
-            k += 1
-    return -1
-
-
-def strip_html_comments_line(line: str, in_comment: bool):
-    """Strip HTML comments outside inline backtick spans, replacing them with a space so adjacent tokens never merge."""
-    out = []
-    i = 0
-    n = len(line)
-    while i < n:
-        if in_comment:
-            end = line.find("-->", i)
-            if end == -1:
-                return "".join(out), True
-            out.append(" ")
-            i = end + 3
-            in_comment = False
-            continue
-        if line[i] == "\\":
-            out.append(line[i:i + 2])
-            i += 2
-            continue
-        if line[i] == "`":
-            j = i
-            while j < n and line[j] == "`":
-                j += 1
-            run_len = j - i
-            close = _find_matching_ticks_in_line(line, j, run_len)
-            if close != -1:
-                out.append(line[i:close + run_len])
-                i = close + run_len
-                continue
-            out.append(line[i:j])
-            i = j
-            continue
-        if line.startswith("<!--", i):
-            out.append(" ")
-            i += 4
-            in_comment = True
-            continue
-        out.append(line[i])
-        i += 1
-    return "".join(out), in_comment
-
-
-def iter_visible_lines(text: str):
-    """Yield (1-based line_number, line, interrupted_by_block) skipping YAML frontmatter,
-    HTML comments, fenced code blocks, blockquoted fences, and indented code blocks."""
-    if text.startswith("\ufeff"):
-        text = text[1:]
-    lines = text.splitlines()
-    start_idx = 0
-    if lines and lines[0].strip() == "---":
-        for i in range(1, len(lines)):
-            if lines[i].strip() == "---":
-                start_idx = i + 1
-                break
-
-    fence_char = None
-    fence_len = 0
-    bq_fence_char = None
-    bq_fence_len = 0
-    in_comment = False
-    prev_was_blank_or_block = True
-    in_indented_code = False
-
-    for idx in range(start_idx, len(lines)):
-        raw_line = lines[idx]
-        number = idx + 1
-
-        # Inside an active fenced code block, literal `<!--` never opens an HTML comment.
-        if fence_char is not None:
-            m = FENCE_RE.match(raw_line)
-            if m and m.group(1)[0] == fence_char and len(m.group(1)) >= fence_len and not m.group(2).strip():
-                fence_char, fence_len = None, 0
-            prev_was_blank_or_block = True
-            in_indented_code = False
-            continue
-
-        if bq_fence_char is not None:
-            m = BQ_FENCE_RE.match(raw_line)
-            if m and m.group(1)[0] == bq_fence_char and len(m.group(1)) >= bq_fence_len and not m.group(2).strip():
-                bq_fence_char, bq_fence_len = None, 0
-                prev_was_blank_or_block = True
-                continue
-            if not raw_line.lstrip().startswith(">"):
-                bq_fence_char, bq_fence_len = None, 0
-                prev_was_blank_or_block = True
-            else:
-                prev_was_blank_or_block = True
-                continue
-
-        # Outside fences, strip HTML comments BEFORE fence detection so a fence inside a comment cannot open a fence.
-        was_in_comment = in_comment
-        line, in_comment = strip_html_comments_line(raw_line, in_comment)
-        if was_in_comment and not line.strip():
-            prev_was_blank_or_block = True
-            in_indented_code = False
-            continue
-
-        m = FENCE_RE.match(line)
-        if m:
-            ch = m.group(1)[0]
-            if ch == "~" or "`" not in m.group(2):
-                fence_char, fence_len = ch, len(m.group(1))
-                prev_was_blank_or_block = True
-                in_indented_code = False
-                continue
-
-        bm = BQ_FENCE_RE.match(line)
-        if bm:
-            ch = bm.group(1)[0]
-            if ch == "~" or "`" not in bm.group(2):
-                bq_fence_char, bq_fence_len = ch, len(bm.group(1))
-                prev_was_blank_or_block = True
-                in_indented_code = False
-                continue
-
-        stripped = line.strip()
-        if not stripped:
-            prev_was_blank_or_block = True
-            in_indented_code = False
-            yield number, "", True
-            continue
-
-        is_indented = line.startswith("    ") or line.startswith("\t")
-        if is_indented and (prev_was_blank_or_block or in_indented_code):
-            in_indented_code = True
-            prev_was_blank_or_block = False
-            yield number, "", True
-            continue
-
-        in_indented_code = False
-        yield number, line, prev_was_blank_or_block
-        prev_was_blank_or_block = False
-
-
-def parse_destination(line: str, start: int):
-    """Parse an inline Markdown link destination + optional title starting right after ']('.
-    Returns (destination, end_pos_after_closing_paren) or (None, start)."""
-    pos, n = start, len(line)
-    while pos < n and line[pos] in " \t":
-        pos += 1
-    if pos >= n:
-        return None, start
-    if line[pos] == "<":
-        pos += 1
-        begin = pos
-        while pos < n:
-            if line[pos] == "\\" and pos + 1 < n:
-                pos += 2
-                continue
-            if line[pos] == ">":
-                break
-            pos += 1
-        if pos >= n or line[pos] != ">":
-            return None, start
-        dest = line[begin:pos]
-        pos += 1
-    else:
-        depth, begin = 0, pos
-        while pos < n:
-            ch = line[pos]
-            if ch == "\\" and pos + 1 < n:
-                pos += 2
-                continue
-            if ch in " \t":
-                break
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                if depth == 0:
-                    break
-                depth -= 1
-            pos += 1
-        dest = line[begin:pos]
-
-    while pos < n and line[pos] in " \t":
-        pos += 1
-
-    # Optional link title ("...", '...', or (...)) with backslash-escape handling
-    if pos < n and line[pos] in "\"'(":
-        close_ch = ")" if line[pos] == "(" else line[pos]
-        pos += 1
-        while pos < n:
-            if line[pos] == "\\" and pos + 1 < n:
-                pos += 2
-                continue
-            if line[pos] == close_ch:
-                pos += 1
-                break
-            pos += 1
-        else:
-            return None, start
-        while pos < n and line[pos] in " \t":
-            pos += 1
-
-    if pos < n and line[pos] == ")":
-        return dest, pos + 1
-    return None, start
-
-
-def _has_matching_ticks_in_block(vis_lines: list, vis_idx: int, char_pos: int, run_len: int) -> bool:
-    """Check whether an exact run_len backtick closer exists in the current paragraph/block (CommonMark §6.1)."""
-    if _find_matching_ticks_in_line(vis_lines[vis_idx][1], char_pos, run_len) != -1:
-        return True
-    for k in range(vis_idx + 1, len(vis_lines)):
-        _, nxt_line, nxt_interrupted = vis_lines[k]
-        if nxt_interrupted or not nxt_line.strip():
-            break
-        if _find_matching_ticks_in_line(nxt_line, 0, run_len) != -1:
-            return True
-    return False
-
-
-def scan_inline_links(line: str, open_code_ticks: int, vis_lines: list = None, vis_idx: int = 0):
-    """Single-pass scanner over a Markdown line that tracks inline code spans (including multiline),
-    CommonMark §6.1 unmatched backticks, backslash escapes, nested brackets (e.g. linked images), and link titles.
-    Returns (list_of_destinations, remaining_open_code_ticks)."""
-    dests = []
-    bracket_stack = []
-    i = 0
-    n = len(line)
-    while i < n:
-        if open_code_ticks > 0:
-            if line[i] == "`":
-                j = i
-                while j < n and line[j] == "`":
-                    j += 1
-                if (j - i) == open_code_ticks:
-                    open_code_ticks = 0
-                i = j
-            else:
-                i += 1
-            continue
-
-        ch = line[i]
-        if ch == "\\" and i + 1 < n:
-            i += 2
-            continue
-        if ch == "`":
-            j = i
-            while j < n and line[j] == "`":
-                j += 1
-            run_len = j - i
-            if vis_lines is not None:
-                has_closer = _has_matching_ticks_in_block(vis_lines, vis_idx, j, run_len)
-            else:
-                has_closer = _find_matching_ticks_in_line(line, j, run_len) != -1
-            if has_closer:
-                open_code_ticks = run_len
-            i = j
-            continue
-        if ch == "[":
-            bracket_stack.append(i)
-            i += 1
-            continue
-        if ch == "]" and bracket_stack:
-            bracket_stack.pop()
-            if i + 1 < n and line[i + 1] == "(":
-                dest, end_pos = parse_destination(line, i + 2)
-                if dest is not None:
-                    dests.append(dest)
-                    i = end_pos
-                    continue
-            i += 1
-            continue
-        i += 1
-    return dests, open_code_ticks
 
 
 def has_surrogates(text: str) -> bool:
@@ -404,28 +137,10 @@ def open_source_confined(root_fd: int, source_rel: str) -> str:
     (TOCTOU-safe, no symlink traversal, no FIFO blocking stall)."""
     if not (hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")):
         raise OSError("platform lacks required O_NOFOLLOW/O_DIRECTORY confinement primitives")
-    segs = source_rel.split("/")
-    cur_fd = root_fd
-    opened_fds = []
-    flags_dir = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    flags_file = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+    parent, leaf = os.path.split(source_rel)
     try:
-        for seg in segs[:-1]:
-            nxt = os.open(seg, flags_dir, dir_fd=cur_fd)
-            opened_fds.append(nxt)
-            cur_fd = nxt
-        leaf_fd = os.open(segs[-1], flags_file, dir_fd=cur_fd)
-        opened_fds.append(leaf_fd)
-        st = os.fstat(leaf_fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise OSError(f"source is not a regular file: {source_rel}")
-        if st.st_size > MAX_SOURCE_BYTES:
-            raise OSError(f"source exceeds {MAX_SOURCE_BYTES}-byte safety limit: {source_rel}")
-        # Read bounded bytes from the verified file descriptor
-        with os.fdopen(os.dup(leaf_fd), "rb") as fh:
-            raw = fh.read(MAX_SOURCE_BYTES + 1)
-        if len(raw) > MAX_SOURCE_BYTES:
-            raise OSError(f"source exceeds {MAX_SOURCE_BYTES}-byte safety limit: {source_rel}")
+        with _COMMON.open_dir(root_fd, parent) as fd:
+            raw = _COMMON.read_regular(fd, leaf, MAX_SOURCE_BYTES)
         try:
             return raw.decode("utf-8")
         except UnicodeDecodeError as exc:
@@ -433,45 +148,8 @@ def open_source_confined(root_fd: int, source_rel: str) -> str:
                 exc.encoding, exc.object, exc.start, exc.end,
                 f"UTF-8 decode error in {source_rel}: {exc.reason}"
             ) from exc
-    except OSError as exc:
-        raise OSError(f"unreadable or confined-rejected source {source_rel}: {exc.strerror or exc}") from exc
-    finally:
-        for fd in reversed(opened_fds):
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-
-
-def resolve_local_target(source_rel: str, raw_target: str):
-    """Resolve a Markdown local link destination relative to source_rel (pure lexical, no disk I/O)."""
-    target = raw_target.strip()
-    if not target or SCHEME_RE.match(target):
-        return None, None
-    target_unescaped = re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", target)
-    path_part, _, fragment = target_unescaped.partition("#")
-    path_part = unquote(path_part.partition("?")[0])
-    if path_part.startswith("/"):
-        return None, None
-    if not path_part:
-        resolved = source_rel
-    else:
-        base_dir = os.path.dirname(source_rel)
-        joined = f"{base_dir}/{path_part}" if base_dir else path_part
-        parts = []
-        for seg in joined.split("/"):
-            if seg in ("", "."):
-                continue
-            if seg == "..":
-                if not parts:
-                    return None, None
-                parts.pop()
-            else:
-                parts.append(seg)
-        if not parts:
-            return None, None
-        resolved = "/".join(parts)
-    return resolved, fragment
+    except (OSError, ValueError) as exc:
+        raise OSError(f"unreadable or confined-rejected source {source_rel}: {getattr(exc, 'strerror', None) or exc}") from exc
 
 
 def scan_source_text(source_rel: str, text: str, target_set: set[str]):

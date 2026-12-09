@@ -141,7 +141,7 @@ class DriftScan(unittest.TestCase):
         self.write('restricted/secret.md', 'unread')
         self.write('package.json', '{"scripts":{}}')
         mod = runpy.run_path(str(CLI))
-        with closing(mod['survey'].Tree.from_scan_root(self.root)) as tree:
+        with closing(mod['_COMMON'].Tree.from_scan_root(self.root)) as tree:
             scope = mod['impact'].Corpus(tree, [])
             native = os.open
             def audited(path, *args, **kwargs):

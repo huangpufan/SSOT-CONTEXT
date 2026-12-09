@@ -10,8 +10,6 @@ Exit 0 for complete scan (and all --check passes), 1 if --check fails,
 2 for usage errors, 3 for coverage gaps or incomplete checks.
 """
 import argparse
-from contextlib import contextmanager
-from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
@@ -39,9 +37,6 @@ SKIP = {
     "__pycache__", ".ssot-work", "restricted", ".ssh", ".aws", ".gnupg",
 }
 SKILL_HOSTS = {".agents", ".claude", ".codex", ".dsh", ".cursor", ".windsurf", ".gemini"}
-COLD_DIRS = {"decisions", "archive", "archives", "history", "历史记录"}
-COLD_ZH_TOKENS = ("决策历史", "历史记录", "历史归档")
-COLD_ZH_EXACT = {"历史", "归档"}
 INSTRUCTION_FILES = (
     "AGENTS.md",
     "CLAUDE.md",
@@ -56,15 +51,12 @@ V2_LEDGERS = ("STATUS.md", "HISTORY.md")
 FILE_LIMIT = 4 * 1024 * 1024
 PROBE_LIMIT = 4096
 
-CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
-FM_LINE_RE = re.compile(r"^([A-Za-z_][\w-]*):[ \t]*(.*?)[ \t]*$")
-SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
-FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-CODE_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
-LABEL_RE = re.compile(r"!?\[(?:[^\[\]\\]|\\.|\[[^\]]*\])*\]\(")
-LINK_END_RE = re.compile(r"""[ \t]*(?:(?:"[^"]*"|'[^']*'|\([^)]*\))[ \t]*)?\)""")
-REFDEF_RE = re.compile(r"^ {0,3}\[(?!\^)([^\]]+)\]:[ \t]*(<[^>]*>|\S+)")
-HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
+CONTROLS = _COMMON.CONTROLS
+SCHEME_RE = _COMMON.SCHEME_RE
+CODE_RE = _COMMON._CODE_RE
+LABEL_RE = _COMMON._LABEL_RE
+REFDEF_RE = _COMMON.REFDEF_RE
+HEADING_RE = _COMMON.ATX_RE
 RULE_HEADINGS = ("invariants", "不变量", "保护规则")
 ID_PAT = _COMMON.ID_PAT
 RULE_ID_RE = _COMMON.ID_RE
@@ -76,43 +68,16 @@ GIT_ROUTING_ENV = {
     "GIT_SHALLOW_FILE", "GIT_PREFIX", "GIT_IMPLICIT_WORK_TREE",
 }
 
-
-def safe(text):
-    return CONTROLS.sub(lambda m: ascii(m[0])[1:-1], str(text))
-
-
-def is_cold_dir(part):
-    low = part.lower()
-    return (
-        low in COLD_DIRS
-        or re.sub(r"^\d+[-_.\s]+", "", low) in COLD_ZH_EXACT
-        or low.endswith("归档")
-        or any(tok in low for tok in COLD_ZH_TOKENS)
-    )
+safe = _COMMON.safe
+is_cold_dir = _COMMON.is_cold_dir
+match_glob = _COMMON.match_glob
+open_dir = _COMMON.open_dir
+stat_confined = _COMMON.stat_confined
+front_matter = _COMMON.front_matter
 
 
 def relative(value):
-    if not value or os.path.isabs(value) or CONTROLS.search(value):
-        raise ValueError(f"expected a clean relative path: {value!r}")
-    norm = posixpath.normpath(value.replace("\\", "/"))
-    if norm == ".." or norm.startswith("../"):
-        raise ValueError(f"path escapes root: {value!r}")
-    return norm
-
-
-def match_glob(path, pattern):
-    if "/" not in pattern:
-        return fnmatchcase(posixpath.basename(path), pattern)
-    parts = path.split("/")
-    positions = {0}
-    for comp in pattern.split("/"):
-        if comp == "**":
-            positions = set(range(min(positions), len(parts) + 1))
-        else:
-            positions = {i + 1 for i in positions if i < len(parts) and fnmatchcase(parts[i], comp)}
-        if not positions:
-            return False
-    return len(parts) in positions
+    return _COMMON.relative_path(value, allow_backslash=True)
 
 
 def is_excluded(path, excludes):
@@ -127,142 +92,28 @@ def is_excluded(path, excludes):
     return bool(excludes) and any(match_glob(path, pat) for pat in excludes)
 
 
-@contextmanager
-def open_dir(base_fd, rel_path):
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY | getattr(os, "O_NONBLOCK", 0)
-    fd = os.dup(base_fd)
-    try:
-        for part in rel_path.split("/"):
-            if part in ("", "."):
-                continue
-            if part == "..":
-                raise ValueError("parent traversal denied")
-            nxt = os.open(part, flags, dir_fd=fd)
-            os.close(fd)
-            fd = nxt
-        yield fd
-    finally:
-        os.close(fd)
-
-
 def read_confined(root_fd, rel_path, limit=FILE_LIMIT):
-    parent, name = posixpath.split(rel_path)
-    with open_dir(root_fd, parent) as fd:
-        flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
-        f = os.open(name, flags, dir_fd=fd)
-        try:
-            st = os.fstat(f)
-            if not stat.S_ISREG(st.st_mode):
-                raise ValueError("not a regular file")
-            cap = min(st.st_size, limit)
-            if st.st_size > limit and limit == FILE_LIMIT:
-                raise ValueError("file exceeds size limit")
-            with os.fdopen(os.dup(f), "rb") as stream:
-                data = stream.read(cap + (1 if limit == FILE_LIMIT else 0))
-            if limit == FILE_LIMIT and len(data) > limit:
-                raise ValueError("file exceeds size limit")
-            return data.decode("utf-8", errors="replace").removeprefix("\ufeff")
-        finally:
-            os.close(f)
-
-
-def stat_confined(root_fd, rel_path):
-    parent, name = posixpath.split(rel_path)
-    with open_dir(root_fd, parent) as fd:
-        return os.stat(name, dir_fd=fd, follow_symlinks=False)
-
-
-def front_matter(text):
-    return _COMMON.front_matter(text)
-
-
-def _strip_comments(line, in_comment):
-    prose = CODE_RE.sub(lambda m: " " * len(m.group(0)), line) if "<!--" in line else line
-    out, pos = [], 0
-    while pos <= len(line):
-        if in_comment:
-            end = line.find("-->", pos)
-            if end == -1:
-                return "".join(out), True
-            pos, in_comment = end + 3, False
-        else:
-            begin = prose.find("<!--", pos)
-            if begin == -1:
-                out.append(line[pos:])
-                break
-            out.append(line[pos:begin])
-            pos, in_comment = begin + 4, True
-    return "".join(out), in_comment
+    return _COMMON.read_confined(root_fd, rel_path, limit=limit, strict_limit=FILE_LIMIT if limit == FILE_LIMIT else 0)
 
 
 def visible_lines(text):
-    lines = text.splitlines()
-    start = 0
-    if lines and lines[0].strip() == "---":
-        for i in range(1, len(lines)):
-            if lines[i].strip() == "---":
-                start = i + 1
-                break
-    fence, in_comment = None, False
-    for idx in range(start, len(lines)):
-        line = lines[idx]
-        if fence is None and not in_comment:
-            m = FENCE_RE.match(line)
-            if m and (m.group(1)[0] != "`" or "`" not in line[m.end():]):
-                fence = m.group(1)
-                continue
-        elif fence is not None:
-            m = FENCE_RE.match(line)
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip()[len(m.group(1)):].strip():
-                fence = None
-            continue
-        vis, in_comment = _strip_comments(line, in_comment)
-        yield idx + 1, vis
-
-
-def _parse_dest(line, start):
-    pos, n = start, len(line)
-    while pos < n and line[pos] in " \t":
-        pos += 1
-    if pos < n and line[pos] == "<":
-        end = line.find(">", pos)
-        if end == -1:
-            return None
-        dest, pos = line[pos + 1:end], end + 1
-    else:
-        depth, begin = 0, pos
-        while pos < n:
-            ch = line[pos]
-            if ch == "\\" and pos + 1 < n:
-                pos += 2
-                continue
-            if ch in " \t":
-                break
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                if depth == 0:
-                    break
-                depth -= 1
-            pos += 1
-        dest = line[begin:pos]
-    end = LINK_END_RE.match(line, pos)
-    return (dest, end.end()) if end else None
+    for num, line, _ in _COMMON.iter_visible_lines(text):
+        yield num, line
 
 
 def extract_links(text):
     targets = []
-    for _, line in visible_lines(text):
-        clean = CODE_RE.sub(lambda m: " " * len(m.group(0)), line)
-        end = 0
-        for m in LABEL_RE.finditer(clean):
-            if m.start() < end:
+    vis = list(_COMMON.iter_visible_lines(text))
+    ticks = 0
+    for idx, (_, line, interrupted) in enumerate(vis):
+        if interrupted or not line.strip():
+            ticks = 0
+            if not line.strip():
                 continue
-            parsed = _parse_dest(clean, m.end())
-            if parsed:
-                dest, end = parsed
-                targets.append(dest.strip())
-        ref = REFDEF_RE.match(clean)
+        ref = REFDEF_RE.match(line) if not ticks else None
+        dests, ticks = _COMMON.scan_inline_links(line, ticks, vis, idx)
+        for dest in dests:
+            targets.append(dest.strip())
         if ref:
             targets.append(ref.group(2).strip("<>").strip())
     return targets
@@ -319,15 +170,10 @@ def parse_invariants(text):
                     elif status in ("confirmed", "candidate"):
                         active_ids.append(ident)
             continue
+        dests, _ = _COMMON.scan_inline_links(line, 0)
+        for dest in dests:
+            inv_links.append(dest.strip())
         clean = CODE_RE.sub(lambda m: " " * len(m.group(0)), line)
-        end = 0
-        for m in LABEL_RE.finditer(clean):
-            if m.start() < end:
-                continue
-            parsed = _parse_dest(clean, m.end())
-            if parsed:
-                dest, end = parsed
-                inv_links.append(dest.strip())
         for label, alt in re.findall(r"\[([^\]]+)\]\[([^\]]*)\]", clean):
             dest = refdefs.get((alt or label).lower())
             if dest:

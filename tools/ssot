@@ -22,6 +22,22 @@ COMMANDS = {
 }
 
 
+def is_installed_toolkit():
+    return (TOOLS / '.ssot-tools-owner').exists()
+
+
+def available_commands():
+    if not is_installed_toolkit():
+        return COMMANDS
+    visible = {}
+    for name, spec in COMMANDS.items():
+        if name == 'sync-blocks':
+            continue
+        if name == 'check' or (TOOLS / spec[0]).is_file():
+            visible[name] = spec
+    return visible
+
+
 def sync_blocks(argv, as_json):
     p = argparse.ArgumentParser(prog='ssot sync-blocks', allow_abbrev=False)
     p.add_argument('--check', action='store_true', help='check without updating')
@@ -41,7 +57,7 @@ def sync_blocks(argv, as_json):
         # Keep leading dashes literal for the installer's basename/dirname calls.
         filename = './' + args.file if args.file.startswith('-') else args.file
         cmd.extend([flag + '-block', filename])
-    if (TOOLS / '.ssot-tools-owner').exists() or not Path(cmd[1]).is_file():
+    if is_installed_toolkit() or not Path(cmd[1]).is_file():
         import shlex
         flags = ' '.join(shlex.quote(value) for value in cmd[2:])
         message = (f'From the consumer directory, run bash /path/to/install.sh {flags} '
@@ -70,12 +86,13 @@ def main(argv):
     as_json = '--json' in options
     options = [x for x in options if x != '--json']
     if not options or options[0] in ('-h', '--help'):
+        visible = available_commands()
         if as_json:
             print(json.dumps(dict(schema=1, commands={k: dict(access=a, description=d)
-                                 for k, (_, a, d) in COMMANDS.items()})))
+                                 for k, (_, a, d) in visible.items()})))
         else:
             p.print_help()
-            for name, (_, access, purpose) in COMMANDS.items():
+            for name, (_, access, purpose) in visible.items():
                 print(f'  {name:12} {purpose} [{access}]')
         return 0
     command = p.parse_args(options[:1]).command
@@ -90,7 +107,11 @@ def main(argv):
     if command == 'check' and not backend.is_file() and os.environ.get('SSOT_SKILLS_DIR'):
         backend = Path(os.environ['SSOT_SKILLS_DIR']) / 'ssot-doctor/assets/scripts/ssot-check.py'
     if not backend.is_file():
-        print(f'ssot: missing backend {backend.name}', file=sys.stderr)
+        if is_installed_toolkit() and command != 'check':
+            print(f"ssot: '{command}' is an optional extra tool "
+                  '(reinstall with install.sh --with-extra-tools or run from a checkout)', file=sys.stderr)
+        else:
+            print(f'ssot: missing backend {backend.name}', file=sys.stderr)
         return 3
     if command == 'audit':
         formats = [x for x in args if x == '--format' or x.startswith('--format=')]

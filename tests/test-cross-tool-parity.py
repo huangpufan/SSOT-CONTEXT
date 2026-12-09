@@ -310,7 +310,7 @@ class CrossToolParityTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(json.loads(run.stdout)["errors"], 0)
 
-            # 2. Installed toolkit via install.sh ships _ssot_common.py and runs without bytecode writes.
+            # 2. Default quickstart ships the self-contained 4-file core toolkit (zero ssot-backlinks.py dep).
             env = dict(os.environ, SOURCE_DIR=str(REPO))
             inst = subprocess.run(
                 ["bash", str(REPO / "install.sh"), "--quickstart", "--agent", "codex", "--scope", "project", "--lang", "en"],
@@ -319,11 +319,22 @@ class CrossToolParityTests(unittest.TestCase):
             self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
             tools_dir = proj / ".agents/ssot-tools"
             self.assertTrue((tools_dir / "_ssot_common.py").is_file())
+            self.assertFalse((tools_dir / "ssot-backlinks.py").exists())
             hub = tools_dir / "ssot"
             for subcmd in (
                 ["check", "SSOT", "--json"],
                 ["layers", "--json"],
                 ["search", "TLS", "--json"],
+            ):
+                r = subprocess.run([sys.executable, "-B", str(hub), *subcmd], cwd=proj, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, f"{subcmd}: {r.stdout}\n{r.stderr}")
+            # --with-extra-tools adds optional tools (survey, impact, etc.) without bytecode writes.
+            inst_extra = subprocess.run(
+                ["bash", str(REPO / "install.sh"), "--quickstart", "--with-extra-tools", "--agent", "codex", "--scope", "project", "--lang", "en"],
+                cwd=proj, env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(inst_extra.returncode, 0, inst_extra.stdout + inst_extra.stderr)
+            for subcmd in (
                 ["survey", ".", "--json"],
                 ["impact", "--invariant", "TOP-SEC-01", "--json"],
             ):
