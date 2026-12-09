@@ -411,7 +411,7 @@ class SearchTests(unittest.TestCase):
     def test_scale_retrieval_s1_s3_ranking_and_latency(self):
         bench_dir = Path(__file__).resolve().parent / "benchmark"
         if not (bench_dir / "scale_retrieval.py").is_file():
-            self.skipTest("scale_retrieval benchmark lives in context-arena")
+            self.skipTest("scale_retrieval benchmark lives in SSOT-CONTEXT-bench")
         sys.path.insert(0, str(bench_dir))
         try:
             import scale_retrieval as sr

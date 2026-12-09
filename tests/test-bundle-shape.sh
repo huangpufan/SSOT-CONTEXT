@@ -312,7 +312,8 @@ if mode == "--repo":
     base = root
     raw = subprocess.run(
         ["git", "-C", root, "ls-files", "-co", "--exclude-standard", "-z", "--",
-         "*.md", ":!:research/", ":!:skills/ssot-bootstrap/assets/templates/"],
+         "*.md", ":!:research/", ":!:skills/ssot-bootstrap/assets/templates/",
+         ":!:public/", ":!:public-arena/"],
         capture_output=True, text=True, check=True,
     ).stdout
     paths = [os.path.join(root, rel) for rel in filter(None, raw.split("\0"))]
@@ -647,6 +648,7 @@ PY
     f5_dir="$PROBE_DIR/smoke-$lang/f5"
     mkdir -p "$f5_dir"
     cp "$TEMPLATES/$lang/context-readme.md" "$f5_dir/CONTEXT.md"
+    chmod -R u+w "$PROBE_DIR/smoke-$lang"
     if f5_out="$(check_smoke_clean "$f5_dir/CONTEXT.md")"; then
       pass "$lang: materialized Format-5 context-readme.md passes ssot-check.py (0 errors, 0 warnings)"
     else
@@ -658,6 +660,7 @@ PY
     for skill in "${LIFECYCLE_SKILLS[@]}"; do
       cp -R "$SKILLS/$skill" "$flat_root/skills/$skill"
     done
+    chmod -R u+w "$flat_root"
     flat_tpl="$flat_root/skills/ssot-bootstrap/assets/templates"
     cp -R "$flat_tpl/$lang"/. "$flat_tpl/"
     rm -rf "$flat_tpl/en" "$flat_tpl/zh"
@@ -669,6 +672,7 @@ PY
     fi
   done
   cp "$PROBE_DIR/smoke-en/f5/CONTEXT.md" "$PROBE_DIR/smoke-en/f5/WARN.md"
+  chmod u+w "$PROBE_DIR/smoke-en/f5/WARN.md" "$PROBE_DIR/smoke-en/f5/CONTEXT.md"
   printf '\nLine one of a short wrapped paragraph.\nLine two of the same wrapped paragraph.\nLine three of the same wrapped paragraph.\n' >> "$PROBE_DIR/smoke-en/f5/WARN.md"
   check_smoke_clean "$PROBE_DIR/smoke-en/f5/WARN.md" >/dev/null 2>&1 &&
     fail "template smoke check accepted a warning in materialized template" ||

@@ -102,7 +102,7 @@ shellcheck -S warning -e SC2034 install.sh tests/*.sh tools/*.sh
 
 The recovery tests invoke Bash 4+ from `PATH`; on macOS, set `SSOT_TEST_BASH="$(brew --prefix)/bin/bash"` when the default `bash` is older.
 
-For opt-in native evaluation and feedback cycles, use [the benchmark guide](https://github.com/huangpufan/context-arena), including its outcome coverage map, reading comparisons and cold handoff with plain-docs controls. It runs billable models only when explicitly invoked; CI compiles it without running trials.
+For opt-in native evaluation and feedback cycles, use [the benchmark guide](https://github.com/huangpufan/SSOT-CONTEXT-bench), including its outcome coverage map, reading comparisons and cold handoff with plain-docs controls. It runs billable models only when explicitly invoked; CI compiles it without running trials.
 
 For old-format migration and read-only behavior, the 4.5 trial guide documents the separate opt-in native scenarios. Continuity trials add v2 extraction, incompatible-writer refusal, partial decision correction and an observed process interruption. They check transitions, not performance.
 

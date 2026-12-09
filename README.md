@@ -104,7 +104,7 @@ Handles subscription charges and webhook retries; does not manage user accounts.
 
 ## Task routes
 - **Payment retries** -> [Failure and recovery](architecture.md#failure-and-recovery) (expand to [INV-01](#invariants) if side effects change)
-- **Public API schema** -> OpenAPI contract *(existing owner kept in place)*
+- **Public API schema** -> [OpenAPI contract](../docs/api-contract.md) *(existing owner kept in place)*
 
 ## Open questions
 - Grace period for expired SEPA mandates is still undecided (blocks auto-cancellation work).
