@@ -37,6 +37,10 @@ Use the person's own words and the question or proposal they answer. A self-cont
 
 Judge the record by its owner's role and the context of acceptance. Missing dates or signatures leave those details unknown. A filename, title, AI summary, observed behavior or proposal alone cannot establish acceptance. An agent can record a decision someone made. On handover, verify who can revise this choice, within which scope and from when. Execution duties alone confer no decision right. Credit each decision to its maker. If acceptance or replacement is disputed, preserve the protection and report the conflict. Current code cannot settle it.
 
+Credit decisions to a short non-PII handle (e.g., `alice, 2026-05-02`), never emails/PII. When `SSOT/team.md` (`team/`) is linked, a named `confirmed` rule conflicts, or writing `Source`/`team.md`, resolve identity: explicit wording > `git config user.name` only (never `user.email`/`--list`/PII) > silent `user` fallback (never ask); otherwise skip identity checks. Match exact name or inline `team.md` alias (`Alice Chen (alice)`) case-insensitively; never guess across ambiguity.
+
+On a `confirmed` invariant or accepted decision crediting a named maker (not generic `user`), fail closed when the requester differs or identity is unavailable/ambiguous: even on explicit acceptance, leave code/SSOT untouched, name that maker, and ask if they approved or the requester is taking over.
+
 When needed for that source record, you may separately label its actual capture or verification date, leaving an unknown acceptance date unknown. This date establishes source handling, not approval, authorization or supersession order; it is not a per-task timestamp requirement.
 
 ## 5. Invariants
@@ -46,7 +50,7 @@ An invariant protects a human-established architecture boundary or relied-on pro
 ```markdown
 | ID | Kind | Rule | Explained in | Status | Source |
 |---|---|---|---|---|---|
-| INV-01 | product promise | A retry never charges twice | [Payments](architecture.md#retries) | confirmed | user, 2026-05-02 |
+| INV-01 | product promise | A retry never charges twice | [Payments](architecture.md#retries) | confirmed | alice, 2026-05-02 |
 | INV-02 | process rule | The CLI keeps backward-compatible flags | [Process](process.md#compatibility) | candidate | inferred from the release notes |
 ```
 
@@ -54,17 +58,17 @@ An invariant protects a human-established architecture boundary or relied-on pro
 
 A rule belongs here when it is a lasting constraint on future work, set by a person ("never add pop-up notifications", "a retry never charges twice", "no public release without approval", "every UI change gets a native screenshot") or recovered from evidence that people protect it (below). A one-time choice, such as a retention period or which library to use, is a decision: record it in `decisions/` or its owner, where it still binds and still needs the person to change it.
 
-Keep each row to one concise line: `Rule` states one governing constraint plus its primary scope (full alias tables, flag matrices, rollout history, and rationale live in `Explained in`); `Explained in` holds one canonical owner section link; `Source` holds compact attribution, latest date, and optional short ref (e.g., `user, 2026-05-02; ADR-0014`)—never verbatim quotes or readback diaries, which belong in `Explained in` or cold history. Group a growing register by topic under searchable headings, and keep rules that span topics visible near the start of the register.
+Keep each row to one concise line: `Rule` states one governing constraint plus its primary scope (full alias tables, flag matrices, rollout history, and rationale live in `Explained in`); `Explained in` holds one canonical owner section link; `Source` holds compact attribution, latest date, and optional short ref (e.g., `alice, 2026-05-02; ADR-0014`)—never verbatim quotes or readback diaries, which belong in `Explained in` or cold history. Group a growing register by topic under searchable headings, and keep rules that span topics visible near the start of the register.
 
 **Optional topic shards.** When an inline register makes the entry heavy to read (roughly 50+ rows), keep cross-cutting rules in `## Invariants` and move topic groups into `SSOT/invariants/<topic>.md` (or files with `ssot_register: shard` in front matter). Link each shard directly from a bullet list placed above cross-cutting rows under `## Invariants` with its topic scope (never a Markdown shard-index table—tables under `## Invariants` are parsed as the 6-column register and trigger orphan-shard errors); every `.md` file under `SSOT/invariants/` is treated as a shard, so do not place a folder `README.md` there.
 
 If a shard includes helper tables, place its register under an explicit `## Invariants` heading. Keep IDs unique across entry and shards, update relative `Explained in` links, and follow [preserving content](memory-layout.md#preserving-content-when-reorganizing). When an active shard itself grows past roughly 50 rows or 16,000 characters, split it by sub-topic or trim bloated `Source` cells to prevent tool truncation. Sharding is optional and keeps the same format.
 
-- **confirmed.** A person established it, either by a direct instruction or by accepting a decision. Agents may change code, tests, and docs within the rule, but never its meaning, scope, or status. If a task conflicts with it, stop and ask the user. If reality already violates it, report the violation instead of rewriting the rule to match the code.
+- **confirmed.** A person established it, either by a direct instruction or by accepting a decision. Agents may change code, tests, and docs within the rule, but never its meaning, scope, or status. If a task conflicts with it, stop and ask the user (applying §3 maker checks when named). If reality already violates it, report the violation instead of rewriting the rule to match the code.
 - **candidate.** An agent inferred the rule from evidence that people protect it. Follow it by default. When a task needs to depart from it, or its meaning is unclear in a way that matters, ask the user to confirm or drop it and record the answer; silence confirms nothing. That the code already behaves this way does not make it confirmed, and candidates are not put to the user one by one: each is settled when a task needs to depart from it.
 - **retired.** It no longer applies. Keep the row with a link to the retiring decision (never delete it); retired rows may move to a linked cold shard (such as `invariants/retired.md` or a shard marked `ssot_tier: cold`) skipped on routine reads so active tables stay concise (follow [compaction boundaries](context-tiering.md#compaction-boundaries) before creating a cold shard for the first time).
 
-When a user sets a lasting requirement ("never X", "always Y"), record it as a confirmed invariant with the user and date as its source. The explanation lives in the owner the row links to, inside the repository, including existing owners outside `SSOT/`.
+When a user sets a lasting requirement ("never X", "always Y"), record it as a confirmed invariant with the maker and date as its source (§3). The explanation lives in the owner the row links to, inside the repository, including existing owners outside `SSOT/`.
 
 **Recovering a rule from the code.** Many protected rules were never written down. Admit one as a candidate only when you can name the outcome it protects, the conditions under which it holds, and evidence that people protect it on purpose: a test that asserts the outcome for its own sake, a fix or revert commit that restored it, a guard whose comment or history says why, a promise in the user documentation, or a compatibility shim or migration that exists to keep it. A test's existence alone is not enough; it may pin an incidental detail, which a change may update. State the supported exceptions, if any.
 
@@ -100,6 +104,8 @@ Leave out:
 Keep an enduring goal with the outcome it serves, its scope and any agreed success or stopping condition. A task-specific goal belongs with the task. Distinguish proposed goals and methods from accepted ones. For an authorized trial, keep its bounds and what would justify revisiting it.
 
 A preference is an attributed default within a stated scope, including exceptions. A specific authorized choice for this task takes precedence without rewriting the default. Save an established preference in the authorized owner for that audience and scope. The invariant register is for binding rules. A one-off request or account of usual behaviour establishes no enduring preference by itself. Look for whose future choice the person actually settled. When defaults overlap, follow the agreed priority or exercise delegated judgment within scope. Preserve each holder's preference. A choice reserved to the holders remains open until they settle it.
+
+Route preferences by impact, not `roles/`: shared domain norms/taste belong in shared topic owners (`@handle`), and per-person context in optional lazy `SSOT/team.md` ([team context](memory-layout.md#team-context)). Each person entry separates three optional facets (in the declared language; omit empty ones): **Focus** (owned areas/owner links; yields to explicit task scope on hat-switching), **For teammates** (third-person handoff/review expectations), and **Personal** (`Personal (<Name> only)` or `Working with <Name>`—speaker-only per §3, never inherited or overriding invariants/tasks). Never silently edit teammates' entries.
 
 When preferences change, update only the applicable scope. Existing confirmed rules keep their standing until an authorized correction. Past experiences still describe what happened.
 

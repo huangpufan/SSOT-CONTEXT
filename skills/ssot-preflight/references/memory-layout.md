@@ -10,7 +10,8 @@ SSOT/
 ├── decisions/       one file per consequential decision: NNNN-short-title.md
 ├── gotchas.md       traps: symptom, cause, what to do instead
 ├── glossary.md      project terms that a newcomer would misread
-└── research/        investigations whose conclusions still guide decisions
+├── research/        investigations whose conclusions still guide decisions
+└── team.md          optional: per-person focus, teammate handoff, and speaker-only notes
 ```
 
 This is a fallback layout for knowledge without an existing owner, not a required replacement for the repository’s documentation. Only `README.md` is required. Create the others when there is real content for them. Never create empty placeholder files. For new SSOT-owned documents, when a file grows past about 16,000 characters or covers clearly separate topics, turn it into a folder of the same name, with a `README.md` that introduces the topic and routes to one file per subtopic (for example `architecture/README.md` plus `architecture/payments.md`).
@@ -56,6 +57,10 @@ A research note records an investigation whose result still guides work. Keep `S
 ### Temporary workarounds and deferrals
 
 When a change adds a temporary workaround, a compatibility shim, or a `TODO`/`HACK` that future work must know about, note it in the owner of the affected part under `### Temporary workarounds` or labeled inline as `**Workaround (remove when <condition>).**`. Say why it exists and what established condition allows its removal, so it can be spotted and deleted once verified. If no condition was decided, say so; [section 3](memory-model.md#3-current-planned-and-unknown) distinguishes a proposal from a decision. When you defer a known problem, record what was deferred, why, and what would trigger revisiting it. "Later" on its own is not a record.
+
+### Team context
+
+`SSOT/team.md` is an optional lazy page—skip on solo repos, avoid empty placeholders, and never add `roles/`. Link it in `SSOT/README.md` naming covered people/areas so unrelated tasks skip it. Use non-PII headings with optional aliases (`## Alice Chen (alice)`) for the three facets in [goals and preferences](memory-model.md#goals-and-preferences); split to `SSOT/team/<handle>.md` only when large (~16,000 characters) or merge-contested. Never store daily logs, progress, emails/PII, shared domain norms (shared owners with `@handle`), or WIP collision warnings (shared owners' `### Temporary workarounds` or `## Open questions`).
 
 ### Existing task and evidence owners
 

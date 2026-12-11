@@ -28,5 +28,5 @@ Example routes:
 |---|---|---|---|---|---|
 
 <!-- Example row:
-| INV-01 | process rule | Never publish unredacted participant quotes | [Permissions](permissions.md#redaction) | confirmed | owner, 2026-05-02 |
+| INV-01 | process rule | Never publish unredacted participant quotes | [Permissions](permissions.md#redaction) | confirmed | alice, 2026-05-02 |
 Kind: product promise, architecture invariant, or process rule (or plain equivalent). Status must stay in English: confirmed / candidate / retired (link retiring decision). -->

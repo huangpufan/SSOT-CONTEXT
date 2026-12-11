@@ -39,5 +39,5 @@ Confirmed rules bind until a person changes them; candidate rules are inferred p
 |---|---|---|---|---|---|
 
 <!-- Example row:
-| INV-01 | product promise | A retry never charges twice | [Retries](architecture.md#failure-and-recovery) | confirmed | user, 2026-05-02 |
+| INV-01 | product promise | A retry never charges twice | [Retries](architecture.md#failure-and-recovery) | confirmed | alice, 2026-05-02 |
 Kind: product promise, architecture invariant, or process rule. Status: confirmed / candidate / retired (link retiring decision). If none yet, keep the empty table and say so. Keep each row to one concise line (1 canonical owner link; compact dated source—never verbatim quotes or readback logs in Source). At ~50+ rows, keep cross-cutting rules here and link `invariants/<topic>.md` shards (and optional `invariants/retired.md` for retired rows) from a bullet list, never a table. -->

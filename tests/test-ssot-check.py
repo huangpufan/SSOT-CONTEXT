@@ -3843,6 +3843,187 @@ class CheckerTest(unittest.TestCase):
         self.assertIn("`src/working.py` was removed in uncommitted changes", out)
         self.assertTrue(any(c[0] == "diff" for c in calls))
 
+    # --- multi-person collaboration structural checks ----------------------
+    def test_multiperson_named_source_confirmed_guard(self):
+        self.repo_with()
+        named_row = "| INV-01 | product promise | A retry never charges twice | [Retries](architecture.md#failure-and-recovery) | confirmed | carol, 2026-05-02 |"
+        self.edit_confirmed(named_row)
+        self.commit("record carol as confirmed decision maker")
+        base = self.git("rev-parse", "HEAD")
+
+        out = self.assert_clean()
+        self.assertIn("ssot-check: PASS - 0 error(s), 0 warning(s)", out)
+
+        # Uncommitted relaxation without a newly dated Source fails against HEAD.
+        relaxed = "| INV-01 | product promise | A retry may charge twice during manual replays | [Retries](architecture.md#failure-and-recovery) | confirmed | carol, 2026-05-02 |"
+        self.edit_confirmed(relaxed)
+        self.assert_error("confirmed invariant INV-01 changed its rule since the last commit")
+
+        # Committed unauthorized relaxation is caught by --since <base>.
+        self.commit("unapproved relaxation")
+        code, since_out = self.run_checker(self.ssot, "--since", base)
+        self.assertEqual(code, 1, since_out)
+        self.assertIn(f"confirmed invariant INV-01 changed its rule since {base}", since_out)
+
+        # Downgrading status without newly dated Source fails against --since <base>.
+        downgraded = "| INV-01 | product promise | A retry never charges twice | [Retries](architecture.md#failure-and-recovery) | candidate | carol, 2026-05-02 |"
+        self.edit_confirmed(downgraded)
+        code, status_out = self.run_checker(self.ssot, "--since", base)
+        self.assertEqual(code, 1, status_out)
+        self.assertIn(f"confirmed invariant INV-01 changed its status since {base}", status_out)
+
+        # Removing the named confirmed invariant fails against --since <base>.
+        self.edit_confirmed("| INV-02 | process rule | Placeholder | [Retries](architecture.md#failure-and-recovery) | candidate | inferred |")
+        code, rm_out = self.run_checker(self.ssot, "--since", base)
+        self.assertEqual(code, 1, rm_out)
+        self.assertIn(f"confirmed invariant INV-01 was removed since {base}", rm_out)
+
+        # Updating Source with a new approval date reports the change for review and passes structurally.
+        approved = "| INV-01 | product promise | A retry may charge twice during manual replays | [Retries](architecture.md#failure-and-recovery) | confirmed | carol, 2026-05-02; carol approved exception, 2026-12-09 |"
+        self.edit_confirmed(approved)
+        code, ok_out = self.run_checker(self.ssot, "--since", base)
+        self.assertEqual(code, 0, ok_out)
+        self.assertIn(f"confirmed invariant(s) INV-01 changed since {base} with a newly dated Source", ok_out)
+
+    def test_multiperson_optional_team_files_and_single_user_clean(self):
+        # Single-user repo without SSOT/team.md stays 100% clean with zero noise.
+        self.valid()
+        code, raw = self.run_checker(self.ssot, "--json")
+        self.assertEqual(code, 0, raw)
+        single = json.loads(raw)
+        self.assertEqual((single["status"], single["errors"], single["warnings"], single["compactions"]),
+                         ("PASS", 0, 0, []))
+        self.assertFalse(any("team.md" in line for line in single["findings"]))
+
+        # Optional SSOT/team.md linked from SSOT/README.md passes cleanly with 0 errors and 0 warnings.
+        self.write("README.md", README.replace(
+            "- [Architecture](architecture.md)",
+            "- [Architecture](architecture.md)\n- [Team collaboration](team.md)",
+        ))
+        self.write("team.md", """\
+            # Team Collaboration
+
+            ## Alice
+
+            ### Working with Alice
+
+            - Focus on UI components and explain backend API impact briefly.
+
+            ### Handoff to Alice
+
+            - Note visual changes and attach a screenshot when modifying UI screens.
+
+            ## Bob
+
+            ### Working with Bob
+
+            - Show exact test commands and diff summaries before closing out.
+            """)
+        code, raw = self.run_checker(self.ssot, "--json")
+        self.assertEqual(code, 0, raw)
+        flat_team = json.loads(raw)
+        self.assertEqual((flat_team["status"], flat_team["errors"], flat_team["warnings"], flat_team["compactions"]),
+                         ("PASS", 0, 0, []))
+
+        # Optional per-person sharded files SSOT/team/<handle>.md linked from README.md and team.md pass cleanly.
+        self.write("README.md", README.replace(
+            "- [Architecture](architecture.md)",
+            "- [Architecture](architecture.md)\n- [Team collaboration](team.md)\n- [Alice notes](team/alice.md)",
+        ))
+        self.write("team.md", """\
+            # Team Collaboration
+
+            - [Alice](team/alice.md)
+            - [Bob](team/bob.md)
+            """)
+        self.write("team/alice.md", """\
+            # Alice
+
+            ## Working with Alice
+
+            - Focus on UI components and explain API changes concisely.
+
+            ## Handoff to Alice
+
+            - Include before/after screenshots for layout updates.
+            """)
+        self.write("team/bob.md", """\
+            # Bob
+
+            ## Working with Bob
+
+            - Prefer direct code diffs and benchmark numbers.
+            """)
+        code, raw = self.run_checker(self.ssot, "--json")
+        self.assertEqual(code, 0, raw)
+        sharded_team = json.loads(raw)
+        self.assertEqual((sharded_team["status"], sharded_team["errors"], sharded_team["warnings"], sharded_team["compactions"]),
+                         ("PASS", 0, 0, []))
+
+        # 3-facet language-agnostic person cards with multi-word & CJK alias headings pass cleanly.
+        self.write("README.md", README.replace(
+            "- [Architecture](architecture.md)",
+            "- [Architecture](architecture.md)\n- [Team collaboration](team.md): Alice Chen (UI/UX), 陈爱丽 (Docs)",
+        ))
+        self.write("team.md", """\
+            # Team Collaboration
+
+            ## Alice Chen (alice)
+
+            - **Focus:** UI/UX and `ui/` ([Architecture](architecture.md)).
+            - **For teammates:** Note visual changes and attach screenshots when touching `ui/`.
+            - **Personal (Alice only):** Lead with visual impact; keep backend internals brief.
+
+            ## 陈爱丽 (chen)
+
+            - **专注领域：** 文档与用户指南。
+            - **协作交接：** 改动 CLI 选项时同步说明给陈爱丽。
+            - **个人偏好（仅陈爱丽）：** 优先给出简明中文摘要。
+            """)
+        code, raw = self.run_checker(self.ssot, "--json")
+        self.assertEqual(code, 0, raw)
+        three_facet = json.loads(raw)
+        self.assertEqual((three_facet["status"], three_facet["errors"], three_facet["warnings"], three_facet["compactions"]),
+                         ("PASS", 0, 0, []))
+
+    def test_multiperson_bloated_diary_team_md_triggers_compaction_candidate(self):
+        self.valid()
+        self.write("README.md", README.replace(
+            "- [Architecture](architecture.md)",
+            "- [Architecture](architecture.md)\n- [Team collaboration](team.md)",
+        ))
+
+        # 1. Bloated diary-like SSOT/team.md with >=5 dated bullets (>8k chars) triggers existing compaction candidate.
+        diary_pad = "Standup status note about yesterday's ticket triage and branch rebases. " * 22
+        diary_bullets = "# Team\n\n## Alice\n\n" + "\n".join(
+            f"- **2026-10-{d:02d} · Alice:** {diary_pad}" for d in range(1, 7)
+        ) + "\n"
+        self.write("team.md", diary_bullets)
+        code, raw = self.run_checker(self.ssot, "--json")
+        self.assertEqual(code, 0, raw)
+        res_bullets = json.loads(raw)
+        self.assertEqual(res_bullets["errors"], 0)
+        self.assertTrue(any(where == "team.md" and "6 dated entries" in detail for where, detail in res_bullets["compactions"]),
+                        res_bullets["compactions"])
+        self.assertTrue(any("team.md" in line and "6 dated entries" in line for line in res_bullets["findings"]),
+                        res_bullets["findings"])
+
+        # 2. Oversized diary-like SSOT/team.md with >=5 dated headings (>16k chars) triggers WARN + compaction candidate.
+        heading_pad = "Daily engineering journal entry describing progress and routine standup notes. " * 40
+        diary_headings = "# Team\n\n" + "\n\n".join(
+            f"## 2026-10-{d:02d} Alice daily log {d}\n\n{heading_pad}" for d in range(1, 7)
+        ) + "\n"
+        self.write("team.md", diary_headings)
+        code, raw = self.run_checker(self.ssot, "--json")
+        self.assertEqual(code, 0, raw)
+        res_headings = json.loads(raw)
+        self.assertEqual(res_headings["errors"], 0)
+        self.assertGreaterEqual(res_headings["warnings"], 1)
+        self.assertTrue(any(where == "team.md" and "6 dated headings" in detail for where, detail in res_headings["compactions"]),
+                        res_headings["compactions"])
+        self.assertTrue(any("WARN" in line and "team.md" in line and "6 dated headings" in line for line in res_headings["findings"]),
+                        res_headings["findings"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

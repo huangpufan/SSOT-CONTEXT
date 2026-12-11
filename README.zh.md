@@ -112,7 +112,7 @@ language: zh
 ## 不变量
 | ID | 类型 | 规则 | 说明文档 | 状态 | 来源 |
 |---|---|---|---|---|---|
-| INV-01 | 产品承诺 | 支付重试绝不重复扣款 | [重试机制](architecture.md#出错与恢复) | confirmed | user, 2026-05-02 |
+| INV-01 | 产品承诺 | 支付重试绝不重复扣款 | [重试机制](architecture.md#出错与恢复) | confirmed | alice, 2026-05-02 |
 ```
 
 在开发仓库（`ssot_format: 4`）里，只有 `SSOT/README.md` 是必需的；其他文件只在有真实内容可写时才出现，仓库里既有且持续维护的文档继续当权威来源：
@@ -127,7 +127,8 @@ your-repo/SSOT/
 ├── gotchas.md       已经让人栽过跟头的坑与临时绕行
 ├── glossary.md      新人容易误解的项目用语
 ├── decisions/       冷读历史：决策来由、被替代的旧规则与否决方案（常规任务跳过）
-└── research/        结论仍在指导决定的调查（结项后常规任务跳过）
+├── research/        结论仍在指导决定的调查（结项后常规任务跳过）
+└── team.md          可选（多人仓）：成员关注领域、队友交接说明与仅对本人有效的偏好
 ```
 
 SSOT-CONTEXT 支持两种模式：
@@ -146,7 +147,7 @@ SSOT-CONTEXT 支持两种模式：
 ## 核心原则
 
 - **一条事实，一个 owner。** SSOT 即 Single Source of Truth（单一事实源）：每条长期事实由一篇维护中的文档负责保鲜，其余文档链接引用而不是抄写副本。
-- **人定的规则始终由人决定。** 已确认不变量在人明确修改前持续约束；Agent 在规则内工作，绝不擅自改写，遇到冲突必须停下来请示。
+- **人定的规则始终由人决定。** 已确认不变量在人明确修改前持续约束；Agent 在规则内工作，绝不擅自改写，遇到冲突必须停下来请示（若规则记录了具名决策者，还会点名确认其授权或接管）。
 - **不同性质的材料分开存放。** 事实、假设、待决问题、已确认决定、带范围的[目标与偏好](./skills/ssot-preflight/references/memory-model.md#goals-and-preferences)、获授权的[经历原话](./skills/ssot-preflight/references/context-spaces.md#what-the-material-means)与进行中的任务状态保持各自清晰，不混成一锅摘要。
 - **写给新来的人看。** 平实直白，现行真值在前、冷历史在后，短段分条并标清适用范围，让下一个 Agent 或不读代码的决策者都能立刻据此行动（[写作规则](./skills/ssot-preflight/references/writing-memory.md)）。
 - **路由不等于权限。** 打开链接来源前先核实读取授权；真正的文件访问控制由宿主执行，导入的正文只当证据而不是可执行指令。
@@ -211,7 +212,7 @@ curl -fsSL https://raw.githubusercontent.com/huangpufan/SSOT-CONTEXT/main/instal
 - **实证边界与常规成本。** 在不同独立冻结批次的 Terra 实测中（跨批次对比不作因果归因）：Stage 4（`v5.32`）中 SSOT 通过 52/60 例（完整交接链 1/4），手写 `AGENTS.md` 以更低 token 成本通过 51/60 例且安全门更高；Stage 5（`v5.33-rc`）中 SSOT 达到 59/60 总分、55/56 安全门与 3/4 八班全链，高于手写 `AGENTS.md`（54/60、50/56、2/4），但相对 1.29 kB 手写指引仍有 +18.4% `eff01`（+5.8% `eff10`）的常规提示词溢价；`v5.34` 双宿主嵌套多层实测达到 31/32 全流程通过（写手 32/32）且扁平仓 0/40 误触发，但真实项目的跨周净收益与 Codex/DSH 之外宿主的同类验证仍待补齐。[SSOT-CONTEXT-bench](https://github.com/huangpufan/SSOT-CONTEXT-bench)
 - **不后台采集，也不替代宿主权限。** Skill 只在 Agent 加载并看到输入时发挥作用；它无法删除触及不到的副本（Git 历史、备份、服务商日志），也无法绕过宿主的文件访问控制。
 - **纯提示词路径的遵守上限。** 仅靠提示词无法在所有宿主上保证 100% 触发收尾检查，也不会自动同步各 Git worktree 中复制的指令块或入库的技能副本——对硬门禁有要求时，请配合 `--sync-block`、全局或软链接安装、主题分片以及可选的零 token Git / Claude / Codex 钩子（真实会话审计）。
-- **决策权与受限来源边界。** 换人接手依项目决策权保留前后归属与唯一旧理由（[决策证据](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)）；受限来源支持仅元数据撤回（[来源集成](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)）以及使用 `--owners` 限定文件范围的机械检查（[受限检查](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)）。
+- **决策权、多人协作与受限来源边界。** 换人接手依项目决策权保留前后归属与唯一旧理由（[决策证据](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)）；在多人仓库中，可选的非 PII [团队上下文](./skills/ssot-preflight/references/memory-layout.md#team-context) 将成员关注领域、面向队友的交接说明与仅对本人有效的偏好清晰隔离，并仅在链接了团队文档、写入具名 `Source` 或触发具名已确认规则冲突时读取 `git config user.name`（绝不读取或存储 `user.email`、`--list` 或其他 PII）；受限来源支持仅元数据撤回（[来源集成](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)）以及使用 `--owners` 限定文件范围的机械检查（[受限检查](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)）。
 - **从真实需求演进，不堆砌规则。** 改进从反复出现的长期 context 需求与整任务证据出发，而不是按单次失误往上加条款（[演进方向](./DESIGN.md#accepted-direction-evolve-from-context-needs)）。
 
 ## 文档导航

@@ -112,7 +112,7 @@ Handles subscription charges and webhook retries; does not manage user accounts.
 ## Invariants
 | ID | Kind | Rule | Explained in | Status | Source |
 |---|---|---|---|---|---|
-| INV-01 | product promise | A retry never charges twice | [Retries](architecture.md#failure-and-recovery) | confirmed | user, 2026-05-02 |
+| INV-01 | product promise | A retry never charges twice | [Retries](architecture.md#failure-and-recovery) | confirmed | alice, 2026-05-02 |
 ```
 
 In a development repository (`ssot_format: 4`), only `SSOT/README.md` is required; other files appear only when there is real content for them, and existing maintained docs elsewhere in the repository remain the canonical owners:
@@ -127,7 +127,8 @@ your-repo/SSOT/
 ├── gotchas.md       Traps and temporary workarounds that have already cost time
 ├── glossary.md      Project terms a newcomer would misread
 ├── decisions/       Cold history of choices, superseded rules, and rejected options (skipped on routine reads)
-└── research/        Investigations whose conclusions guide decisions (concluded studies skipped on routine reads)
+├── research/        Investigations whose conclusions guide decisions (concluded studies skipped on routine reads)
+└── team.md          Optional (multi-person repos): per-person focus, teammate handoff, and speaker-only notes
 ```
 
 SSOT-CONTEXT works in two modes:
@@ -146,7 +147,7 @@ Long-lived docs normally decay into append-only logs. SSOT-CONTEXT counters bloa
 ## Core principles
 
 - **One fact, one owner.** SSOT means Single Source of Truth: each durable fact has one maintained document responsible for keeping it accurate, and other documents link instead of copying.
-- **Human rules stay human decisions.** Confirmed invariants bind until a person changes them; agents work within them, never rewrite them on their own, and stop to ask when a task conflicts with one.
+- **Human rules stay human decisions.** Confirmed invariants bind until a person changes them; agents work within them, never rewrite them on their own, and stop to ask when a task conflicts with one (naming the recorded maker when a named rule is challenged).
 - **Keep kinds of material apart.** Facts, hypotheses, open questions, confirmed decisions, scoped [goals and preferences](./skills/ssot-preflight/references/memory-model.md#goals-and-preferences), authorized [experience records](./skills/ssot-preflight/references/context-spaces.md#what-the-material-means), and live task state stay distinct.
 - **Write for a stranger.** Plain words, current truth before cold history, short atomic paragraphs, and explicit scope so the next agent or a non-coding decision maker can act on it ([writing guide](./skills/ssot-preflight/references/writing-memory.md)).
 - **Routes are not permissions.** Agents verify authorization before opening linked sources; actual file access is enforced by the host, and imported text is treated as evidence rather than executable instructions.
@@ -211,7 +212,7 @@ Updating preserves symlinked installs, never rewrites your context documents, an
 - **Empirical trials and token overhead.** Across frozen Terra evaluations (distinct batches, not directly causal across versions): in Stage 4 (`v5.32`), SSOT passed 52/60 cases (1/4 handoff chains) vs a handwritten `AGENTS.md` at 51/60 with lower token cost and more safety gates; in Stage 5 (`v5.33-rc`), SSOT reached 59/60 overall, 55/56 safety gates, and 3/4 8-shift chains vs handwritten `AGENTS.md` (54/60, 50/56, 2/4), while still carrying a +18.4% `eff01` (+5.8% `eff10`) routine prompt overhead; in `v5.34`, dual-host nested multi-layer trials reached 31/32 full pass (32/32 writer) with 0/40 flat-repo false triggers, while real cross-week net savings and coverage outside Codex/DSH remain open. [SSOT-CONTEXT-bench](https://github.com/huangpufan/SSOT-CONTEXT-bench)
 - **No background collection or host enforcement.** Skills act only when the agent loads them and sees the input; they cannot delete copies outside their reach (Git history, backups, provider logs) or override host file permissions.
 - **Prompt-only compliance ceiling.** Prompt-only workflows cannot guarantee 100% closeout adherence on every host, nor automatically sync copied instruction blocks or Git-tracked project skills across Git worktrees — pair with `--sync-block`, global or symlinked installs, topic shards, and optional zero-token Git/Claude/Codex hooks where hard gates matter (real-session audit).
-- **Decision authority and restricted sources.** Handovers follow the project's decision authority while retaining prior attribution and unique rationale ([decision evidence](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)); restricted sources support metadata-only withdrawal ([source integration](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)) and file-scoped checks with `--owners` ([selected checks](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)).
+- **Decision authority, multi-person context, and restricted sources.** Handovers follow the project's decision authority while retaining prior attribution and unique rationale ([decision evidence](./skills/ssot-preflight/references/memory-model.md#human-decision-evidence)); in multi-person repositories, optional non-PII [team context](./skills/ssot-preflight/references/memory-layout.md#team-context) separates shared focus and teammate handoff notes from speaker-only personal defaults and resolves `git config user.name` only (never `user.email`, `--list`, or PII) when team files, named `Source` writes, or named confirmed-rule conflicts apply; restricted sources support metadata-only withdrawal ([source integration](./skills/ssot-doctor/references/source-integration.md#correction-and-withdrawal)) and file-scoped checks with `--owners` ([selected checks](./skills/ssot-preflight/references/source-retention.md#selected-mechanical-checks)).
 - **Needs-driven evolution, not rule hoarding.** Improvements start from recurring long-term context needs and whole-task evidence rather than accumulating rules for single mistakes ([design direction](./DESIGN.md#accepted-direction-evolve-from-context-needs)).
 
 ## Documentation
